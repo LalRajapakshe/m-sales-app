@@ -13,6 +13,7 @@ import 'package:m_sales/screens/customer/customer_list.dart';
 import 'package:m_sales/screens/dashboard/dashboard_page.dart';
 import 'package:m_sales/Widgets/drawer/drawer_header.dart';
 import 'package:m_sales/screens/invoice/all_invoice_history.dart';
+import 'package:m_sales/screens/invoice/vat_invoice_page.dart';
 import 'package:m_sales/screens/login.dart';
 import 'package:m_sales/screens/receipt/all_reciept_histort.dart';
 import 'package:m_sales/services/data_save_service.dart';
@@ -249,6 +250,14 @@ class _HomeState extends State<Home> {
                 context,
                 MaterialPageRoute(
                   builder: (context) => const AllRecieptHistory(),
+                ));
+          }),
+          menuItem(8, "Vat Invoice Print", Icons.print,
+              currentPage == DrawerSections.vatInvoice ? true : false, () {
+            Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const VatInvoicePage(),
                 ));
           }),
           menuItem(5, "Tour Close", Icons.close_rounded,
@@ -494,6 +503,7 @@ enum DrawerSections {
   save,
   invoice,
   reciept,
+  vatInvoice,
   tourClose,
   syncData,
   LogOut

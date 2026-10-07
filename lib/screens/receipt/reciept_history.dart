@@ -31,16 +31,21 @@ class _RecieptHistoryState extends State<RecieptHistory> {
   }
 
   getData() async {
-    userId = await Settings.getUserID();
-    recieptList = await DatabaseHelper.instance
-        .getAllRecieptByCustomer(userId!, widget.customer.chtAccAccNo!);
-    customerList = await DatabaseHelper.instance.getCustomersByUserId(userId!);
-    finalRecieptList = recieptList;
-    setState(() {
-      isLoading = false;
-    });
-
-    customerNameFilterartion();
+    try {
+      userId = await Settings.getUserID();
+      recieptList = await DatabaseHelper.instance
+          .getAllRecieptByCustomer(userId!, widget.customer.chtAccAccNo!);
+      customerList =
+          await DatabaseHelper.instance.getCustomersByUserId(userId!);
+      finalRecieptList = recieptList;
+      customerNameFilterartion();
+    } finally {
+      if (mounted) {
+        setState(() {
+          isLoading = false;
+        });
+      }
+    }
   }
 
   customerNameFilterartion() {

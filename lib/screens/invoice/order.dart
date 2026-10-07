@@ -9,7 +9,6 @@ import 'package:m_sales/models/gin_response.dart';
 import 'package:m_sales/models/setting_types.dart';
 import 'package:m_sales/screens/invoice/order_history.dart';
 import 'package:m_sales/services/cart_service.dart';
-import 'package:m_sales/services/customer_service.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -46,8 +45,28 @@ class _OrderPageState extends State<OrderPage> {
   @override
   void initState() {
     super.initState();
+    _loadOrder();
+  }
 
-    getData();
+  Future<void> _loadOrder() async {
+    final SettingTypes settings =
+        await DatabaseHelper.instance.getSettingType();
+    if (!mounted) {
+      return;
+    }
+    if (settings.payModeBase == 'YES') {
+      priceType =
+          Provider.of<CartService>(context, listen: false).getPriceType;
+      final String refCode = await Settings.getGinStuHdrFgnRefCode() ?? '';
+      final String userId = widget.customer.userId ?? '';
+      if (userId.isNotEmpty) {
+        await getPrices(userId, refCode);
+      }
+    }
+    if (!mounted) {
+      return;
+    }
+    await getData();
   }
 
   getMasterData() async {
@@ -63,8 +82,34 @@ class _OrderPageState extends State<OrderPage> {
   }
 
   getPrices(String userId, String refCode) async {
-    await Provider.of<CustomerProvider>(context, listen: false).fetchPrices(
-        userId, refCode, widget.customer.chtAccPriceTblCode!, priceType);
+    final int? priceTableCode = widget.customer.chtAccPriceTblCode;
+    if (priceTableCode == null) {
+      return;
+    }
+    final String dbPriceType = priceType == 'Cash' ? 'cash' : priceType;
+    final List<LineItems> items = await DatabaseHelper.instance
+        .getLineItemsByUserIdAndRefCode(userId, refCode);
+    final List<LineItems> updated = [];
+    for (final LineItems item in items) {
+      final int? itemCode = item.ginStuItemCode;
+      if (itemCode == null) {
+        continue;
+      }
+      final double? price = await DatabaseHelper.instance.getPriceFromPriceTable(
+        userId,
+        priceTableCode,
+        itemCode,
+        dbPriceType,
+      );
+      if (price == null) {
+        continue;
+      }
+      item.itMstDefualtPrice = price;
+      updated.add(item);
+    }
+    if (updated.isNotEmpty) {
+      await DatabaseHelper.instance.updateLineItemsPrice(updated);
+    }
   }
 
   getData() async {
@@ -768,10 +813,25 @@ class _OrderPageState extends State<OrderPage> {
     }
   }
 
-  onClickOk(List<LineItems> items, List<TextEditingController> controllers,
+  bool onClickOk(List<LineItems> items, List<TextEditingController> controllers,
       List<TextEditingController> controllers2, String isUnit) {
     List<LineItemsSelected> selectedList = [];
     double qty = 0.00;
+
+    for (int i = 0; i < items.length; i++) {
+      final double entered = controllers[i].text.trim().isEmpty
+          ? 0
+          : (double.tryParse(controllers[i].text) ?? 0);
+      if (entered < 0 || entered > (items[i].handsOnQty ?? 0)) {
+        Get.snackbar(
+          'Error',
+          'Not Enough Quantity',
+          backgroundColor: Colors.red,
+          colorText: Colors.white,
+        );
+        return false;
+      }
+    }
 
     for (int i = 0; i < items.length; i++) {
       double? defUnitRate = items[i].itMstDefualtPrice;
@@ -870,6 +930,7 @@ class _OrderPageState extends State<OrderPage> {
           items.first.ginStuItemCode.toString();
     });
 
+    bool accepted = false;
     setState(() {
       if (lineItem.handsOnQty! < qty) {
         Get.snackbar(
@@ -891,8 +952,10 @@ class _OrderPageState extends State<OrderPage> {
         Provider.of<CartService>(context, listen: false)
             .finalItemWithMinMaxList
             .add(finalItemListWithMinMax);
+        accepted = true;
       }
     });
+    return accepted;
   }
 
   Future openCustomDialog(itemname, List<LineItems> items) async {
@@ -1145,8 +1208,11 @@ class _OrderPageState extends State<OrderPage> {
                   ),
                   TextButton(
                     onPressed: () {
-                      onClickOk(items, _controllers, _controllers2, isUnit);
-                      Navigator.of(context).pop();
+                      final bool accepted = onClickOk(
+                          items, _controllers, _controllers2, isUnit);
+                      if (accepted) {
+                        Navigator.of(context).pop();
+                      }
                     },
                     child: const Text(
                       "Ok",

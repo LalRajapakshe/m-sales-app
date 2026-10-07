@@ -31,20 +31,21 @@ class _InvoiceHistoryState extends State<InvoiceHistory> {
   }
 
   getData() async {
-    userId = await Settings.getUserID();
-    customerList = await DatabaseHelper.instance.getCustomersByUserId(userId!);
-    invoiceList = await DatabaseHelper.instance.getAllInvoicesByCustomer(
-        userId!, widget.customer.chtAccAccNo.toString());
-    finalInvoiceList = invoiceList;
-
-    print("----------------finalInvoiceList--------------------");
-    print(finalInvoiceList[0].items);
-    print("----------------finalInvoiceList--------------------");
-    setState(() {
-      isLoading = false;
-    });
-
-    customerNameFiltaration();
+    try {
+      userId = await Settings.getUserID();
+      customerList =
+          await DatabaseHelper.instance.getCustomersByUserId(userId!);
+      invoiceList = await DatabaseHelper.instance.getAllInvoicesByCustomer(
+          userId!, widget.customer.chtAccAccNo.toString());
+      finalInvoiceList = invoiceList;
+      customerNameFiltaration();
+    } finally {
+      if (mounted) {
+        setState(() {
+          isLoading = false;
+        });
+      }
+    }
   }
 
   customerNameFiltaration() {

@@ -571,6 +571,27 @@ class DatabaseHelper {
     return result;
   }
 
+  Future<double?> getPriceFromPriceTable(
+    String userId,
+    int priceTableCode,
+    int itemCode,
+    String priceType,
+  ) async {
+    final db = await database;
+    final data = await db.query(
+      priceTable,
+      columns: [colPrice],
+      where:
+          'userId = ? AND $colPrTbPriceTableCode = ? AND $colPrTbItemCode = ? AND $colPriceType = ?',
+      whereArgs: [userId, priceTableCode, itemCode, priceType],
+      limit: 1,
+    );
+    if (data.isEmpty || data.first[colPrice] == null) {
+      return null;
+    }
+    return (data.first[colPrice] as num).toDouble();
+  }
+
   // Future<void> insertLineItems(
   //     List<LineItems>? lineItems, String ginStuHdrId) async {
   //   final db = await database;
@@ -743,6 +764,43 @@ class DatabaseHelper {
         where: 'id = ?',
         whereArgs: [item.id],
       );
+    }
+  }
+
+  /// Subtracts each billed quantity from handsOnQty. ginStuQuantity stays unchanged.
+  Future<void> reduceLineItemStock(List<LineItemsSelected> billedItems) async {
+    final db = await database;
+    final String? userId = await Settings.getUserID();
+    final String ref = await Settings.getGinStuHdrFgnRefCode() ?? '';
+    for (final LineItemsSelected billed in billedItems) {
+      final LineItems? item = billed.item;
+      double remaining = billed.selectedQuantity ?? 0;
+      if (item == null || remaining <= 0) {
+        continue;
+      }
+      final List<Map<String, Object?>> rows = await db.query(
+        lineItemsTable,
+        where:
+            'userId = ? AND $colGinStuHdrFgnRefCode = ? AND $colGinStuItemCode = ? AND $colGinBatchNo = ?',
+        whereArgs: [userId, ref, item.ginStuItemCode, item.ginBatchNo],
+        orderBy: '$colId ASC',
+      );
+      for (final Map<String, Object?> row in rows) {
+        if (remaining <= 0) {
+          break;
+        }
+        final double handsOnQty = (row[colHandOnItemQty] as num?)?.toDouble() ?? 0;
+        final double take = remaining > handsOnQty ? handsOnQty : remaining;
+        await db.update(
+          lineItemsTable,
+          {
+            colHandOnItemQty: handsOnQty - take,
+          },
+          where: '$colId = ?',
+          whereArgs: [row[colId]],
+        );
+        remaining -= take;
+      }
     }
   }
 

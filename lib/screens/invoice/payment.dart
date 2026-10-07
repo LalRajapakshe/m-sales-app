@@ -229,13 +229,9 @@ class _PaymentPageState extends State<PaymentPage> {
       bool res = await DatabaseHelper.instance
           .insertReciept(finalRecieptList, priceType);
 
-      List<LineItems> shouldUpdateHandsOnQtyList = [];
-      for (var itm in allItems) {
-        shouldUpdateHandsOnQtyList.add(itm.item!);
+      if (_id != null) {
+        await DatabaseHelper.instance.reduceLineItemStock(allItems);
       }
-
-      await DatabaseHelper.instance
-          .updateLineItemsHandsOnQty(shouldUpdateHandsOnQtyList);
 
       if (res && _id != null) {
         Get.snackbar(
@@ -276,13 +272,9 @@ class _PaymentPageState extends State<PaymentPage> {
       finalRecieptListToPrint = finalRecieptList;
       bool red =
           await DatabaseHelper.instance.insertReciept(finalRecieptList, "N/A");
-      List<LineItems> shouldUpdateHandsOnQtyList = [];
-      for (var itm in allItems) {
-        shouldUpdateHandsOnQtyList.add(itm.item!);
+      if (_id != null) {
+        await DatabaseHelper.instance.reduceLineItemStock(allItems);
       }
-
-      await DatabaseHelper.instance
-          .updateLineItemsHandsOnQty(shouldUpdateHandsOnQtyList);
       if (red && _id != null) {
         Get.snackbar(
           'Success',

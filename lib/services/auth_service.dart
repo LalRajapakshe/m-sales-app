@@ -301,6 +301,9 @@ Future<bool> updateGin(String ginNo) async {
       {'ginNo': ginNo}
     ]);
 
+    print('NEW_UPDATE_GIN_BARE_ARRAY_BUILD_20261005');
+    print('UpdateGINStatus request body: $body');
+
     final response = await http.post(
       url,
       headers: {
