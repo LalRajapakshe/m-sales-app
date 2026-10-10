@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:pdf_image_renderer/pdf_image_renderer.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:share_plus/share_plus.dart';
 
 class VatInvoicePrintScreen extends StatefulWidget {
   final pw.Document document;
@@ -120,6 +121,28 @@ class _VatInvoicePrintScreenState extends State<VatInvoicePrintScreen> {
           filesToPrint.map((e) => e.path).toList(), device.address);
     } catch (e) {
       log(e.toString());
+    }
+  }
+
+  Future<void> _shareToWhatsApp() async {
+    try {
+      await Share.shareXFiles(
+        [
+          XFile(
+            file.path,
+            mimeType: 'application/pdf',
+            name: 'vat_invoice.pdf',
+          ),
+        ],
+      );
+    } catch (e) {
+      log(e.toString());
+      Get.snackbar(
+        'Error',
+        'Could not open WhatsApp',
+        backgroundColor: Colors.red,
+        colorText: Colors.white,
+      );
     }
   }
 
@@ -242,6 +265,15 @@ class _VatInvoicePrintScreenState extends State<VatInvoicePrintScreen> {
                         icon: const Icon(Icons.refresh),
                       ),
                     ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: IconButton(
+                    onPressed: _shareToWhatsApp,
+                    iconSize: 36,
+                    color: const Color(0xFF25D366),
+                    icon: const Icon(Icons.chat),
                   ),
                 ),
               ],

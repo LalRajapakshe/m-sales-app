@@ -47,7 +47,6 @@ class _PaymentPageState extends State<PaymentPage> {
   double balance = 0.00;
   double cashBalance = 0.00;
   double creditBalance = 0.00;
-  List<List<LineItemsSelected>> items = [];
   List<LineItemsSelected> allItems = [];
   SettingTypes settingType = SettingTypes.empty();
   double grossTotal = 0.00;
@@ -78,6 +77,11 @@ class _PaymentPageState extends State<PaymentPage> {
   String checkerr = 'NO';
 
   bool _isToggled = false;
+  bool _isSaving = false;
+  String _savedCash = '';
+  String _savedCredit = '';
+  List<Cheque> _savedCheques = [];
+  double _savedChequePaid = 0;
 
   @override
   void initState() {
@@ -86,7 +90,21 @@ class _PaymentPageState extends State<PaymentPage> {
     getData();
   }
 
+  void _loadCartLines() {
+    allItems = [];
+    final List<List<LineItemsSelected>> cart =
+        Provider.of<CartService>(context, listen: false).cart;
+    for (final List<LineItemsSelected> group in cart) {
+      for (final LineItemsSelected line in group) {
+        if ((line.selectedQuantity ?? 0) != 0) {
+          allItems.add(line);
+        }
+      }
+    }
+  }
+
   getData() async {
+    _loadCartLines();
     final SharedPreferences sharedPrefs = await SharedPreferences.getInstance();
     checkerr = sharedPrefs.getString('invCheck')!;
 
@@ -111,18 +129,12 @@ class _PaymentPageState extends State<PaymentPage> {
     }
     settingType = await DatabaseHelper.instance.getSettingType();
     priceType = Provider.of<CartService>(context, listen: false).getPriceType;
-    if (priceType == 'Credit' && settingType.payModeBase == 'YES') {
+    if (priceType == 'Credit') {
       creditController.text = netTotal.toStringAsFixed(2);
       creditBalance = netTotal;
     }
-    items = Provider.of<CartService>(context, listen: false).cart;
-    for (var itm in items) {
-      for (var _itm in itm) {
-        if (_itm.selectedQuantity != 0) {
-          allItems.add(_itm);
-        }
-      }
-    }
+    _loadCartLines();
+    qty = 0;
     getTotalQty();
     setState(() {});
   }
@@ -134,177 +146,158 @@ class _PaymentPageState extends State<PaymentPage> {
     setState(() {});
   }
 
+  double? _readAmount(String text) {
+    final String trimmed = text.trim();
+    if (trimmed.isEmpty) {
+      return null;
+    }
+    return double.tryParse(trimmed);
+  }
+
+  /// Empty cash is zero. Text that is not a number is rejected.
+  double? _readAmountOrZero(String text) {
+    final String trimmed = text.trim();
+    if (trimmed.isEmpty) {
+      return 0;
+    }
+    return double.tryParse(trimmed);
+  }
+
+  bool _moneyEquals(double a, double b) => (a - b).abs() < 0.009;
+
+  double _cashValue() => double.tryParse(cashController.text.trim()) ?? 0;
+
+  double _paidValue() {
+    if (priceType == 'Cash') {
+      return _cashValue();
+    }
+    return _cashValue() + chequePaid;
+  }
+
+  void _showError(String message) {
+    Get.snackbar(
+      'Error',
+      message,
+      backgroundColor: Colors.red,
+      colorText: Colors.white,
+    );
+  }
+
   onPressedSave() async {
-    if (settingType.payModeBase == 'YES') {
-      if (priceType == 'Cash') {
-        if (_isToggled) {
-          save(checkerr);
-        } else if (cashController.text == "" ||
-            !(double.tryParse(cashController.text)! > 0.00)) {
-          Get.snackbar(
-            'Error',
-            'Cash amount required',
-            backgroundColor: Colors.red,
-            colorText: Colors.white,
-          );
-        } else {
-          save(checkerr);
-        }
-      } else if (priceType == 'Cheque') {
-        if (_isToggled) {
-          save(checkerr);
-        } else if (chequeList.isEmpty &&
-            (cashController.text == "" ||
-                !(double.tryParse(cashController.text)! > 0.00))) {
-          Get.snackbar(
-            'Error',
-            'Payment  amount required',
-            backgroundColor: Colors.red,
-            colorText: Colors.white,
-          );
-        } else {
-          save(checkerr);
-        }
-      } else if (priceType == 'Credit') {
-        if (_isToggled) {
-          save(checkerr);
-        } else if (creditController.text == "" ||
-            !(double.tryParse(creditController.text)! > 0.00)) {
-          Get.snackbar(
-            'Error',
-            'Credit required',
-            backgroundColor: Colors.red,
-            colorText: Colors.white,
-          );
-        } else {
-          save(checkerr);
-        }
+    if (_isSaving) {
+      return;
+    }
+    if (allItems.isEmpty) {
+      _loadCartLines();
+    }
+    if (allItems.isEmpty) {
+      _showError('Invoice items are not ready');
+      return;
+    }
+    if (priceType != 'Cash' &&
+        priceType != 'Cheque' &&
+        priceType != 'Credit') {
+      _showError('Invoice must be Cash, Cheque or Credit');
+      return;
+    }
+    if (_isToggled && priceType != 'Credit') {
+      _showError('Receipt is required for a cash or cheque invoice');
+      return;
+    }
+    if (priceType == 'Cash') {
+      final double? cash = _readAmount(cashController.text);
+      if (cash == null || !_moneyEquals(cash, netTotal)) {
+        _showError('Cash receipt must equal the invoice net amount');
+        return;
+      }
+    } else if (priceType == 'Cheque') {
+      final double? cash = _readAmountOrZero(cashController.text);
+      if (cash == null) {
+        _showError('Enter a valid cash amount');
+        return;
+      }
+      if (!_moneyEquals(cash + chequePaid, netTotal)) {
+        _showError(
+            'Cheque and cash receipts must equal the invoice net amount');
+        return;
       }
     } else {
-      if (_isToggled) {
-        save(checkerr);
-      } else if (chequeList.isEmpty &&
-          (cashController.text == "" ||
-              !(double.tryParse(cashController.text)! > 0.00)) &&
-          (creditController.text == "" ||
-              !(double.tryParse(creditController.text)! > 0.00))) {
-        Get.snackbar(
-          'Error',
-          'Payment  amount required',
-          backgroundColor: Colors.red,
-          colorText: Colors.white,
-        );
-      } else {
-        save(checkerr);
+      final double? cash = _readAmountOrZero(cashController.text);
+      if (cash == null) {
+        _showError('Enter a valid cash amount');
+        return;
+      }
+    }
+
+    setState(() {
+      _isSaving = true;
+    });
+    try {
+      await save();
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSaving = false;
+        });
       }
     }
   }
 
-  save(String? checker) async {
-    String? userId = await Settings.getUserID();
-    DateTime now = DateTime.now();
-    DateFormat formatter = DateFormat('yyyy-MM-dd HH:mm:ss');
-    List<Reciept> finalRecieptList = [];
-
-    if (settingType.payModeBase == 'YES') {
-      Invoice invoice = Invoice(
-          userId: userId,
-          vatIncExc: settingType.vattype,
-          totalQty: qty,
-          items: allItems,
-          grossTotal: double.tryParse(grossTotal.toStringAsFixed(2)),
-          tax: double.tryParse(tax.toStringAsFixed(2)),
-          netTotal: double.tryParse(netTotal.toStringAsFixed(2)),
-          dateTime: formatter.format(now),
-          chtAccAccNo: widget.customer.chtAccAccNo.toString(),
-          payMode: priceType,
-          isReturn: 'false');
-      finalInvoiceToPrint = invoice;
-      int? _id = await DatabaseHelper.instance.insertInvoice(invoice);
-      if (_id != null) {
-        finalRecieptList = await saveReciepts(_id);
+  save() async {
+    final String? userId = await Settings.getUserID();
+    final DateTime now = DateTime.now();
+    final DateFormat formatter = DateFormat('yyyy-MM-dd HH:mm:ss');
+    final List<LineItemsSelected> lines =
+        List<LineItemsSelected>.from(allItems);
+    final Invoice invoice = Invoice(
+        userId: userId,
+        vatIncExc: settingType.vattype,
+        totalQty: qty,
+        items: lines,
+        grossTotal: double.tryParse(grossTotal.toStringAsFixed(2)),
+        tax: double.tryParse(tax.toStringAsFixed(2)),
+        netTotal: double.tryParse(netTotal.toStringAsFixed(2)),
+        dateTime: formatter.format(now),
+        chtAccAccNo: widget.customer.chtAccAccNo.toString(),
+        payMode: priceType,
+        isReturn: 'false');
+    final List<Reciept> receipts = buildReceipts();
+    try {
+      final Invoice? saved =
+          await DatabaseHelper.instance.saveInvoiceWithReceiptsAndStock(
+        invoice: invoice,
+        receipts: receipts,
+        allowEmptyReceipts: priceType == 'Credit',
+      );
+      if (saved == null) {
+        _showError('Not saved');
+        return;
       }
-
-      finalRecieptListToPrint = finalRecieptList;
-      bool res = await DatabaseHelper.instance
-          .insertReciept(finalRecieptList, priceType);
-
-      if (_id != null) {
-        await DatabaseHelper.instance.reduceLineItemStock(allItems);
-      }
-
-      if (res && _id != null) {
-        Get.snackbar(
-          'Success',
-          'saved',
-          backgroundColor: const Color.fromARGB(255, 50, 118, 52),
-          colorText: Colors.white,
-        );
-
-        getDataToPrint();
-      } else {
-        Get.snackbar(
-          'Error',
-          'Not saved',
-          backgroundColor: Colors.red,
-          colorText: Colors.white,
-        );
-      }
-    } else {
-      Invoice invoice = Invoice(
-          userId: userId,
-          vatIncExc: settingType.vattype,
-          totalQty: qty,
-          items: allItems,
-          grossTotal: double.tryParse(grossTotal.toStringAsFixed(2)),
-          tax: double.tryParse(tax.toStringAsFixed(2)),
-          netTotal: double.tryParse(netTotal.toStringAsFixed(2)),
-          dateTime: formatter.format(now),
-          chtAccAccNo: widget.customer.chtAccAccNo.toString(),
-          payMode: 'N/A',
-          isReturn: 'false');
-      finalInvoiceToPrint = invoice;
-      int? _id = await DatabaseHelper.instance.insertInvoice(invoice);
-
-      if (_id != null) {
-        finalRecieptList = await saveReciepts(_id);
-      }
-      finalRecieptListToPrint = finalRecieptList;
-      bool red =
-          await DatabaseHelper.instance.insertReciept(finalRecieptList, "N/A");
-      if (_id != null) {
-        await DatabaseHelper.instance.reduceLineItemStock(allItems);
-      }
-      if (red && _id != null) {
-        Get.snackbar(
-          'Success',
-          'saved',
-          backgroundColor: const Color.fromARGB(255, 50, 118, 52),
-          colorText: Colors.white,
-        );
-
-        getDataToPrint();
-      } else {
-        Get.snackbar(
-          'Error',
-          'Not saved',
-          backgroundColor: Colors.red,
-          colorText: Colors.white,
-        );
-      }
+      finalInvoiceToPrint = saved;
+      finalRecieptListToPrint = receipts;
+      Get.snackbar(
+        'Success',
+        'saved',
+        backgroundColor: const Color.fromARGB(255, 50, 118, 52),
+        colorText: Colors.white,
+      );
+      widget.callBack(saved, receipts);
+    } catch (_) {
+      _showError('Not saved');
     }
   }
 
-  saveReciepts(int id) async {
-    List<Reciept> recieptList = [];
-    DateTime now = DateTime.now();
-    Invoice invoice = await DatabaseHelper.instance.getInvoiceById(id);
-    DateFormat formatter = DateFormat('yyyy-MM-dd HH:mm:ss');
+  List<Reciept> buildReceipts() {
+    final List<Reciept> recieptList = [];
+    final DateTime now = DateTime.now();
+    final DateFormat formatter = DateFormat('yyyy-MM-dd HH:mm:ss');
+    final double paid = _paidValue();
+    final double receiptBalance = paid - netTotal;
+    final double? cashAmount = _readAmountOrZero(cashController.text);
     if (chequeList.isNotEmpty) {
-      for (var chq in chequeList) {
-        Reciept reciept = Reciept(
-            invoiceId: invoice.invoiceId,
-            balance: cashBalance + creditBalance + chequePaid - netTotal,
+      for (final Cheque chq in chequeList) {
+        recieptList.add(Reciept(
+            balance: receiptBalance,
             dateTime: formatter.format(now),
             priceType: priceType,
             netTotal: netTotal,
@@ -318,91 +311,52 @@ class _PaymentPageState extends State<PaymentPage> {
             branchCode: chq.branchNo,
             accountNo: chq.accountNo,
             selectedAmount: chq.chequeAmount,
-            paid: double.tryParse(getPaidAmount()));
-
-        recieptList.add(reciept);
+            paid: paid));
       }
     }
-    if (cashController.text != "" &&
-        double.tryParse(cashController.text)! > 0.0) {
-      Reciept reciept = Reciept(
-          invoiceId: invoice.invoiceId,
-          balance: cashBalance + creditBalance + chequePaid - netTotal,
+    if (cashAmount != null && cashAmount > 0) {
+      recieptList.add(Reciept(
+          balance: receiptBalance,
           dateTime: formatter.format(now),
           priceType: priceType,
           netTotal: netTotal,
           userId: userId,
           payMode: 'Cash',
           chtAccAccNo: widget.customer.chtAccAccNo,
-          cashAmount: double.tryParse(cashController.text),
-          selectedAmount: double.tryParse(cashController.text),
-          paid: double.tryParse(getPaidAmount()));
-      recieptList.add(reciept);
+          cashAmount: cashAmount,
+          selectedAmount: cashAmount,
+          paid: paid));
     }
-    // if (creditController.text != "" &&
-    //     double.tryParse(creditController.text)! > 0.0) {
-    //   Reciept reciept = Reciept(
-    //       invoiceId: 'IN$userId-${id.toString().padLeft(5, '0')}',
-    //       balance: balance,
-    //       dateTime: formatter.format(now),
-    //       priceType: priceType,
-    //       netTotal: netTotal,
-    //       userId: userId,
-    //       payMode: 'Credit',
-    //       chtAccAccNo: widget.customer.chtAccAccNo,
-    //       selectedAmount: double.tryParse(creditController.text),
-    //       creditAmount: double.tryParse(creditController.text),
-    //       paid: double.tryParse(getPaidAmount()));
-    //   recieptList.add(reciept);
-    // }
     return recieptList;
   }
 
-  getPaidAmount() {
-    if (settingType.payModeBase == 'YES') {
-      if (priceType == 'Cheque') {
-        return (chequePaid +
-                (double.tryParse(cashController.text.trim()) ?? 0.00))
-            .toStringAsFixed(2);
-      } else if (priceType == 'Credit') {
-        return (chequePaid +
-                (double.tryParse(cashController.text.trim()) ?? 0.00))
-            .toStringAsFixed(2);
-      } else {
-        return double.tryParse(cashController.text.trim())
-                ?.toStringAsFixed(2) ??
-            '0.00';
-      }
-    } else {
-      double paidTemp = 0.00;
-
-      if (cashController.text != "" &&
-          (double.tryParse(cashController.text)! > 0.00)) {
-        paidTemp = paidTemp + double.tryParse(cashController.text)!;
-      }
-      if (creditController.text != "" &&
-          (double.tryParse(creditController.text)! > 0.00)) {
-        paidTemp = paidTemp + double.tryParse(creditController.text)!;
-      }
-      paidTemp = paidTemp + chequePaid;
-
-      return paidTemp.toStringAsFixed(2);
-    }
-  }
-
-  getDataToPrint() async {
-    Invoice invoice = await DatabaseHelper.instance.getLastInvoice();
-    List<Reciept> recieptList = await DatabaseHelper.instance
-        .getRecieptsByInvoiceId(invoice.invoiceId!);
-    widget.callBack(invoice, recieptList);
-  }
+  String getPaidAmount() => _paidValue().toStringAsFixed(2);
 
   void _toggle() {
     setState(() {
-      cashController.text = "";
-      creditController.text = "";
-      chequeList = [];
-      _isToggled = !_isToggled;
+      if (!_isToggled) {
+        _savedCash = cashController.text;
+        _savedCredit = creditController.text;
+        _savedCheques = List<Cheque>.from(chequeList);
+        _savedChequePaid = chequePaid;
+        cashController.text = '';
+        creditController.text = '';
+        chequeList = [];
+        chequePaid = 0;
+        cashBalance = 0;
+        _isToggled = true;
+        return;
+      }
+      cashController.text = _savedCash;
+      creditController.text = _savedCredit;
+      chequeList = List<Cheque>.from(_savedCheques);
+      chequePaid = _savedChequePaid;
+      cashBalance = double.tryParse(_savedCash.trim()) ?? 0;
+      if (priceType == 'Credit' && creditController.text.trim().isEmpty) {
+        creditController.text = netTotal.toStringAsFixed(2);
+      }
+      creditBalance = double.tryParse(creditController.text.trim()) ?? 0;
+      _isToggled = false;
     });
   }
 
@@ -479,7 +433,11 @@ class _PaymentPageState extends State<PaymentPage> {
                             hint: "LKR 00.00",
                             readOnly: _isToggled, // Set readOnly here
                             onChange: (v) {
-                              // Your onChange logic here
+                              setState(() {
+                                cashBalance =
+                                    double.tryParse(v?.toString().trim() ?? '') ??
+                                        0;
+                              });
                             },
                             prefixIcon: Icons.monetization_on_outlined,
                             textInputType:
@@ -491,15 +449,14 @@ class _PaymentPageState extends State<PaymentPage> {
                       ],
                     ),
                     const SizedBox(height: 10),
-                    if (settingType.payModeBase == 'NO' ||
-                        priceType == 'Credit')
+                    if (priceType == 'Credit')
                       Row(
                         children: [
                           const Text('Credit:'),
                           const SizedBox(width: 30),
                           Expanded(
                             child: IgnorePointer(
-                              ignoring: settingType.payModeBase == 'YES',
+                              ignoring: true,
                               child: CustomTextField(
                                 controller: creditController,
                                 name: "credit",
@@ -530,7 +487,7 @@ class _PaymentPageState extends State<PaymentPage> {
                         ],
                       ),
                     const SizedBox(height: 10),
-                    if (settingType.payModeBase == 'NO' || priceType != 'Cash')
+                    if (priceType != 'Cash')
                       Row(
                         children: [
                           const Text('Cheque'),
@@ -692,7 +649,7 @@ class _PaymentPageState extends State<PaymentPage> {
                               style: TextStyle(fontWeight: FontWeight.bold),
                             ),
                             Text(
-                                'LKR ${(cashBalance + creditBalance + chequePaid - netTotal).toStringAsFixed(2)}',
+                                'LKR ${(_paidValue() - netTotal).toStringAsFixed(2)}',
                                 style: const TextStyle(
                                     fontWeight: FontWeight.bold)),
                           ],
@@ -744,9 +701,11 @@ class _PaymentPageState extends State<PaymentPage> {
                           'Save',
                           style: TextStyle(fontSize: 15.0, color: Colors.white),
                         ),
-                        onPressed: () {
-                          onPressedSave();
-                        },
+                        onPressed: _isSaving
+                            ? null
+                            : () {
+                                onPressedSave();
+                              },
                       ),
                     ),
                   ),
@@ -775,10 +734,7 @@ class _PaymentPageState extends State<PaymentPage> {
       setState(() {
         chequePaid = chequePaid +
             (double.tryParse(chqAmountController.text.trim()) ?? 0.00);
-        balance = balance + (chequePaid - netTotal);
-        if (priceType == 'Credit' && settingType.payModeBase == 'YES') {
-          creditBalance = netTotal - (chequePaid + cashBalance);
-        }
+        balance = chequePaid + cashBalance - netTotal;
 
         chqAccNoController.text = "";
         chqAmountController.text = "";
@@ -808,10 +764,7 @@ class _PaymentPageState extends State<PaymentPage> {
   onClickDeleteCheque(int index) {
     setState(() {
       chequePaid = chequePaid - chequeList[index].chequeAmount!;
-      balance = balance - chequeList[index].chequeAmount!;
-      if (priceType == 'Credit' && settingType.payModeBase == 'YES') {
-        creditBalance = netTotal - (chequePaid + cashBalance);
-      }
+      balance = chequePaid + cashBalance - netTotal;
       chequeList.removeAt(index);
     });
   }
@@ -833,7 +786,8 @@ class _PaymentPageState extends State<PaymentPage> {
   }
 
   amountValidator(String controller, errorItem) {
-    if (controller.isEmpty || double.tryParse(controller)! == 0.00) {
+    final double? amount = double.tryParse(controller.trim());
+    if (amount == null || amount == 0.00) {
       return '$errorItem required';
     }
   }

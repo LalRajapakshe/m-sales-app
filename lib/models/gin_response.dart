@@ -137,7 +137,8 @@ class LineItems {
     ginStuQuantityPkts = double.tryParse(
             json['ginStuQuantityPkts'].toString().split('.').first) ??
         0.0;
-    itMstDefualtPrice = json['itMstDefualtPrice'] ?? 0.00;
+    itMstDefualtPrice =
+        double.tryParse(json['itMstDefualtPrice']?.toString() ?? '') ?? 0.00;
     ginStuHdrFgnRefCode = json['ginStuHdrFgnRefCode'] ?? '';
     userId = json['userId'];
     handsOnQty = double.tryParse(json['handsOnQty'].toString()) ?? 0.00;

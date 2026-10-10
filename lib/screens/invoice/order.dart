@@ -49,19 +49,14 @@ class _OrderPageState extends State<OrderPage> {
   }
 
   Future<void> _loadOrder() async {
-    final SettingTypes settings =
-        await DatabaseHelper.instance.getSettingType();
     if (!mounted) {
       return;
     }
-    if (settings.payModeBase == 'YES') {
-      priceType =
-          Provider.of<CartService>(context, listen: false).getPriceType;
-      final String refCode = await Settings.getGinStuHdrFgnRefCode() ?? '';
-      final String userId = widget.customer.userId ?? '';
-      if (userId.isNotEmpty) {
-        await getPrices(userId, refCode);
-      }
+    priceType = Provider.of<CartService>(context, listen: false).getPriceType;
+    final String refCode = await Settings.getGinStuHdrFgnRefCode() ?? '';
+    final String userId = widget.customer.userId ?? '';
+    if (userId.isNotEmpty) {
+      await getPrices(userId, refCode);
     }
     if (!mounted) {
       return;
@@ -86,7 +81,6 @@ class _OrderPageState extends State<OrderPage> {
     if (priceTableCode == null) {
       return;
     }
-    final String dbPriceType = priceType == 'Cash' ? 'cash' : priceType;
     final List<LineItems> items = await DatabaseHelper.instance
         .getLineItemsByUserIdAndRefCode(userId, refCode);
     final List<LineItems> updated = [];
@@ -99,7 +93,8 @@ class _OrderPageState extends State<OrderPage> {
         userId,
         priceTableCode,
         itemCode,
-        dbPriceType,
+        priceType,
+        batchCode: item.ginBatchNo,
       );
       if (price == null) {
         continue;
@@ -507,8 +502,7 @@ class _OrderPageState extends State<OrderPage> {
               ],
             ),
           ),
-          if (settingType.payModeBase == 'YES')
-            Container(
+          Container(
               padding: const EdgeInsets.all(
                   5.0), // Adjust the value as per your requirement
               child: Row(

@@ -4,6 +4,7 @@ import 'package:m_sales/helper/db_helper.dart';
 import 'package:m_sales/models/customer.dart';
 import 'package:m_sales/models/gin_response.dart';
 import 'package:m_sales/models/invoice.dart';
+import 'package:m_sales/models/reciept.dart';
 import 'package:m_sales/models/setting_types.dart';
 import 'package:m_sales/screens/print/print_screen.dart';
 import 'package:m_sales/services/cart_service.dart';
@@ -312,11 +313,20 @@ class _InvoiceDetailsState extends State<InvoiceDetails> {
                               style: TextStyle(
                                   fontSize: 15.0, color: Colors.white),
                             ),
-                            onPressed: () {
+                            onPressed: () async {
+                              final String? invoiceId =
+                                  widget.invoice.invoiceId;
+                              final List<Reciept> receipts = invoiceId == null
+                                  ? <Reciept>[]
+                                  : await DatabaseHelper.instance
+                                      .getRecieptsByInvoiceId(invoiceId);
+                              if (!context.mounted) {
+                                return;
+                              }
                               Navigator.of(context).push(MaterialPageRoute(
                                   builder: (context) => PrintScreen(
                                         invoice: widget.invoice,
-                                        recieptList: [],
+                                        recieptList: receipts,
                                         customer: widget.customer,
                                         isCopy: true,
                                         closeButtonAction: () {

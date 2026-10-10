@@ -187,7 +187,7 @@ class _PrintScreenState extends State<PrintScreen> {
                     height: MediaQuery.of(context).size.height - 250,
                     child: PDFView(
                       filePath: file.path,
-                      fitPolicy: FitPolicy.BOTH,
+                      fitPolicy: FitPolicy.WIDTH,
                       enableSwipe: true,
                       autoSpacing: false,
                       pageFling: false,

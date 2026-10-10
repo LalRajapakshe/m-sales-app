@@ -317,12 +317,64 @@ class PDFGenerator {
     return docDetails.repName ?? '';
   }
 
+  pw.Widget _amountCell(String text, {bool head = false}) {
+    return pw.Expanded(
+      child: pw.Align(
+        alignment: pw.Alignment.centerRight,
+        child: pw.Text(
+          text,
+          style: pw.TextStyle(
+            fontSize: fontSizeGeneral,
+            fontWeight: head ? pw.FontWeight.bold : pw.FontWeight.normal,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Four-inch paper. The name uses the full width. Rate, quantity, and value
+  /// are the next line, in three columns that fit that width.
+  List<pw.Widget> _invoiceItemLines(
+      Invoice invoice, SettingTypes settingType) {
+    final List<pw.Widget> lines = <pw.Widget>[];
+    for (final LineItemsSelected item in invoice.items ?? <LineItemsSelected>[]) {
+      if (item.item == null) {
+        continue;
+      }
+      final double unitPrice = getUnitPrice(invoice, item, settingType);
+      final double quantity = item.selectedQuantity ?? 0;
+      lines.add(pw.Text(
+        '${item.item!.ginStuAlise ?? ''} - ${item.item!.ginStuName ?? ''}',
+        style: const pw.TextStyle(fontSize: fontSizeGeneral),
+      ));
+      lines.add(pw.SizedBox(height: 2));
+      lines.add(pw.Row(children: [
+        _amountCell(unitPrice.toStringAsFixed(2)),
+        _amountCell(
+            '${quantity.toStringAsFixed(1)} ${item.item!.ginStuUnitName ?? ''}'),
+        _amountCell((quantity * unitPrice).toStringAsFixed(2)),
+      ]));
+      lines.add(pw.SizedBox(height: 6));
+    }
+    return lines;
+  }
+
   Future<pw.Page> createInvoicePDF(
       Invoice invoice, Customer customer, bool isCopy) async {
     var ginNo = await getGinNo();
     var repName = await getRepName();
     SettingTypes settingType = await DatabaseHelper.instance.getSettingType();
+    final int lineCount = invoice.items?.length ?? 0;
+    final double pageHeight = 760 + (lineCount * 46);
     return pw.Page(
+      pageFormat: PdfPageFormat(
+        4 * PdfPageFormat.inch,
+        pageHeight,
+        marginLeft: 10,
+        marginRight: 10,
+        marginTop: 10,
+        marginBottom: 10,
+      ),
       build: (pw.Context context) => pw.Column(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
@@ -376,91 +428,20 @@ class PDFGenerator {
                 style: const pw.TextStyle(fontSize: fontSizeGeneral)),
           pw.SizedBox(height: 15),
           pw.Text(
-              "------------------------------------------------------------------------------------------",
+              "----------------------------------------",
               style: const pw.TextStyle(fontSize: fontSizeGeneral)),
+          pw.SizedBox(height: 4),
           pw.Text(
-              "ITEM DESCRIPTION                |     RATE     |     QTY      |    VALUE",
+              'ITEM DESCRIPTION | RATE | QTY | VALUE',
+              style: const pw.TextStyle(fontSize: 12)),
+          pw.Text(
+              "----------------------------------------",
               style: const pw.TextStyle(fontSize: fontSizeGeneral)),
+          pw.SizedBox(height: 6),
+          ..._invoiceItemLines(invoice, settingType),
+          pw.SizedBox(height: 6),
           pw.Text(
-              "------------------------------------------------------------------------------------------",
-              style: const pw.TextStyle(fontSize: fontSizeGeneral)),
-          pw.SizedBox(height: 10),
-          pw.ListView.builder(
-            itemCount: invoice.items!.length,
-            itemBuilder: (context, index) {
-              final item = invoice.items![index];
-              return pw.Padding(
-                  padding: const pw.EdgeInsets.only(bottom: 3),
-                  child: pw.Row(
-                    mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                    children: [
-                      pw.Column(
-                        crossAxisAlignment: pw.CrossAxisAlignment
-                            .start, // Align items to the start
-                        children: [
-                          pw.Container(
-                            width: 300,
-                            child: pw.Row(
-                              mainAxisAlignment:
-                                  pw.MainAxisAlignment.spaceBetween,
-                              children: [
-                                pw.Row(children: [
-                                  pw.Text("${item.item!.ginStuAlise} - ",
-                                      style: const pw.TextStyle(
-                                          fontSize: fontSizeGeneral)),
-                                  pw.Text("${item.item!.ginStuName}",
-                                      style: const pw.TextStyle(
-                                          fontSize: fontSizeGeneral)),
-                                ]),
-                              ],
-                            ),
-                          ),
-                          pw.SizedBox(height: 5),
-                          // Spacing between the containers
-                          pw.Container(
-                            width:
-                                300, // Same width as the first container for alignment
-                            child: pw.Row(
-                              mainAxisAlignment:
-                                  pw.MainAxisAlignment.spaceBetween,
-                              children: [
-                                pw.SizedBox(width: 250),
-                                pw.Text(
-                                  getUnitPrice(invoice, item, settingType)
-                                      .toStringAsFixed(2),
-                                  style: const pw.TextStyle(
-                                      fontSize: fontSizeGeneral),
-                                ),
-                                pw.SizedBox(width: 50),
-                                pw.Text(
-                                  "${item.selectedQuantity.toString()} ${item.item!.ginStuUnitName.toString()}",
-                                  style: const pw.TextStyle(
-                                      fontSize: fontSizeGeneral),
-                                ),
-                                pw.SizedBox(width: 50),
-                                pw.Row(children: [
-                                  pw.Text(
-                                    (item.selectedQuantity! *
-                                            getUnitPrice(
-                                                invoice, item, settingType))
-                                        .toStringAsFixed(2),
-                                    style: const pw.TextStyle(
-                                        fontSize: fontSizeGeneral),
-                                  ),
-                                  pw.SizedBox(width: 10),
-                                ]),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ));
-            },
-          ),
-          pw.SizedBox(height: 10),
-          pw.Text(
-              "------------------------------------------------------------------------------------------",
+              "----------------------------------------",
               style: const pw.TextStyle(fontSize: fontSizeGeneral)),
           pw.SizedBox(height: 10),
           pw.Row(
@@ -513,7 +494,7 @@ class PDFGenerator {
               ]),
           pw.SizedBox(height: 10),
           pw.Text(
-              "------------------------------------------------------------------------------------------",
+              "----------------------------------------",
               style: const pw.TextStyle(fontSize: fontSizeGeneral)),
           pw.SizedBox(height: 10),
           pw.Text("Print Date : ${formatter.format(DateTime.now())}",
@@ -590,7 +571,7 @@ class PDFGenerator {
               style: const pw.TextStyle(fontSize: fontSizeGeneral)),
           pw.SizedBox(height: 15),
           pw.Text(
-              "------------------------------------------------------------------------------------------",
+              "----------------------------------------",
               style: const pw.TextStyle(fontSize: fontSizeGeneral)),
           pw.SizedBox(height: 10),
           pw.Text("PAY MODE : ${reciept.payMode}",
@@ -614,7 +595,7 @@ class PDFGenerator {
           pw.Text("AMOUNT : ${reciept.selectedAmount!.toStringAsFixed(2)}",
               style: const pw.TextStyle(fontSize: fontSizeGeneral)),
           pw.Text(
-              "------------------------------------------------------------------------------------------",
+              "----------------------------------------",
               style: const pw.TextStyle(fontSize: fontSizeGeneral)),
           pw.SizedBox(height: 10),
           pw.Row(
@@ -630,7 +611,7 @@ class PDFGenerator {
               ]),
           pw.SizedBox(height: 10),
           pw.Text(
-              "------------------------------------------------------------------------------------------",
+              "----------------------------------------",
               style: const pw.TextStyle(fontSize: fontSizeGeneral)),
           pw.SizedBox(height: 10),
           pw.Text("Print Date : ${formatter.format(DateTime.now())}",
@@ -663,6 +644,21 @@ class PDFGenerator {
     );
   }
 
+  Future<Invoice> _invoiceWithItems(Invoice invoice) async {
+    final String? invoiceId = invoice.invoiceId;
+    if (invoiceId == null || invoiceId.isEmpty) {
+      return invoice;
+    }
+    try {
+      final Invoice stored =
+          await DatabaseHelper.instance.getInvoiceByInvId(invoiceId);
+      if (stored.items != null && stored.items!.isNotEmpty) {
+        invoice.items = stored.items;
+      }
+    } catch (_) {}
+    return invoice;
+  }
+
   Future<pw.Document> createCombinedPDF(List<pw.Page> pdfList) async {
     final pdfFInal = pw.Document();
 
@@ -679,11 +675,14 @@ class PDFGenerator {
     sharedPrefs = await SharedPreferences.getInstance();
 
     if (invoice != null) {
+      final Invoice invoiceToPrint = await _invoiceWithItems(invoice);
       if (!isOneCopy) {
-        final sellerPDF = await createInvoicePDF(invoice, customer, false);
+        final sellerPDF =
+            await createInvoicePDF(invoiceToPrint, customer, false);
         recieptPageList.add(sellerPDF);
       }
-      final customerPDF = await createInvoicePDF(invoice, customer, true);
+      final customerPDF =
+          await createInvoicePDF(invoiceToPrint, customer, true);
       recieptPageList.add(customerPDF);
     }
     if (recieptList.isNotEmpty) {

@@ -27,6 +27,7 @@ dependencies:
   pdf_image_renderer: ^0.7.0
   millimeters: ^0.3.0
   permission_handler: 11.3.1
+  share_plus: ^10.1.4
  
 
 

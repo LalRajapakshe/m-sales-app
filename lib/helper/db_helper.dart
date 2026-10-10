@@ -575,15 +575,34 @@ class DatabaseHelper {
     String userId,
     int priceTableCode,
     int itemCode,
-    String priceType,
-  ) async {
+    String priceType, {
+    String? batchCode,
+  }) async {
+    final String mode = priceType.trim().toLowerCase();
+    if (mode.isEmpty) {
+      return null;
+    }
     final db = await database;
+    final String batch = batchCode?.trim() ?? '';
+    if (batch.isNotEmpty) {
+      final List<Map<String, Object?>> batchRows = await db.query(
+        priceTable,
+        columns: [colPrice],
+        where:
+            'userId = ? AND $colPrTbPriceTableCode = ? AND $colPrTbItemCode = ? AND lower($colPriceType) = ? AND $colPrTbBatchCOde = ?',
+        whereArgs: [userId, priceTableCode, itemCode, mode, batch],
+        limit: 1,
+      );
+      if (batchRows.isNotEmpty && batchRows.first[colPrice] != null) {
+        return (batchRows.first[colPrice] as num).toDouble();
+      }
+    }
     final data = await db.query(
       priceTable,
       columns: [colPrice],
       where:
-          'userId = ? AND $colPrTbPriceTableCode = ? AND $colPrTbItemCode = ? AND $colPriceType = ?',
-      whereArgs: [userId, priceTableCode, itemCode, priceType],
+          'userId = ? AND $colPrTbPriceTableCode = ? AND $colPrTbItemCode = ? AND lower($colPriceType) = ?',
+      whereArgs: [userId, priceTableCode, itemCode, mode],
       limit: 1,
     );
     if (data.isEmpty || data.first[colPrice] == null) {
@@ -796,6 +815,216 @@ class DatabaseHelper {
           {
             colHandOnItemQty: handsOnQty - take,
           },
+          where: '$colId = ?',
+          whereArgs: [row[colId]],
+        );
+        remaining -= take;
+      }
+    }
+  }
+
+  Future<DocDetails> _readDocDetailsOn(DatabaseExecutor db) async {
+    final List<Map<String, Object?>> maps = await db.query(
+      doctable,
+      orderBy: '$colId ASC',
+      limit: 1,
+    );
+    if (maps.isNotEmpty) {
+      return DocDetails.fromJson(maps.first);
+    }
+    return DocDetails.empty();
+  }
+
+  Future<void> _writeDocDetailsOn(
+      DatabaseExecutor db, DocDetails docDetails) async {
+    final List<Map<String, Object?>> existingRows = await db.query(
+      doctable,
+      orderBy: '$colId ASC',
+      limit: 1,
+    );
+    if (existingRows.isEmpty) {
+      return;
+    }
+    final int keepId = existingRows.first[colId] as int;
+    await db.update(
+      doctable,
+      docDetails.toJson(),
+      where: '$colId = ?',
+      whereArgs: [keepId],
+    );
+  }
+
+  /// Invoice, receipts, and stock move together. A failure rolls all of them back.
+  /// Credit invoices may pass an empty [receipts] list. Cash and cheque may not.
+  Future<Invoice?> saveInvoiceWithReceiptsAndStock({
+    required Invoice invoice,
+    required List<Reciept> receipts,
+    required bool allowEmptyReceipts,
+  }) async {
+    if (receipts.isEmpty && !allowEmptyReceipts) {
+      return null;
+    }
+    final String? stockUserId = await Settings.getUserID();
+    final String ref = await Settings.getGinStuHdrFgnRefCode() ?? '';
+    final Database db = await database;
+    return db.transaction((Transaction txn) async {
+      final DocDetails doc = await _readDocDetailsOn(txn);
+      final Invoice saved = await _insertInvoiceOn(txn, invoice, doc);
+      if (receipts.isNotEmpty) {
+        for (final Reciept receipt in receipts) {
+          receipt.invoiceId = saved.invoiceId;
+        }
+        await _insertReceiptRows(
+          txn,
+          receipts,
+          saved.payMode ?? 'Cash',
+          doc,
+        );
+      }
+      await _reduceStockOn(txn, saved.items ?? [], stockUserId, ref);
+      return saved;
+    });
+  }
+
+  Future<Invoice> _insertInvoiceOn(
+    DatabaseExecutor db,
+    Invoice invoice,
+    DocDetails docDetails,
+  ) async {
+    final List<LineItemsSelected> lines = invoice.items ?? <LineItemsSelected>[];
+    if (lines.isEmpty) {
+      throw StateError('Invoice has no item lines');
+    }
+    final bool isReturn = invoice.isReturn == 'true';
+    final String invoiceId = isReturn
+        ? '${docDetails.returnCode ?? 'RTN'}-${((docDetails.returnLastNo ?? 0) + 1).toString().padLeft(5, '0')}'
+        : '${docDetails.invCode ?? 'INV'}-${((docDetails.invLastNo ?? 0) + 1).toString().padLeft(5, '0')}';
+    final InvoiceDB invoiceDb = InvoiceDB(
+      vatIncExc: invoice.vatIncExc,
+      totalQty: invoice.totalQty,
+      grossTotal: invoice.grossTotal,
+      netTotal: invoice.netTotal,
+      tax: invoice.tax,
+      userId: invoice.userId,
+      chtAccAccNo: invoice.chtAccAccNo,
+      dateTime: invoice.dateTime,
+      payMode: invoice.payMode,
+      isReturn: invoice.isReturn,
+      invoiceId: invoiceId,
+    );
+    final int id = await db.insert(invoiceTable, invoiceDb.toJson());
+    if (isReturn) {
+      docDetails.returnLastNo = (docDetails.returnLastNo ?? 0) + 1;
+    } else {
+      docDetails.invLastNo = (docDetails.invLastNo ?? 0) + 1;
+    }
+    await _writeDocDetailsOn(db, docDetails);
+    final DateTime? invoiceSavedAt = DateTime.tryParse(invoice.dateTime ?? '');
+    final String? docTime = invoiceSavedAt == null
+        ? null
+        : DateFormat('HH:mm:ss').format(invoiceSavedAt);
+    for (final LineItemsSelected item in lines) {
+      if (item.item == null) {
+        throw StateError('Invoice line has no item');
+      }
+      final Map<String, dynamic> itemJson = item.item!.toJson();
+      itemJson['docTime'] = docTime;
+      await db.insert(invoicedItemTable, <String, Object?>{
+        'item': jsonEncode(itemJson),
+        'selectedQuantity': item.selectedQuantity,
+        'invoiceId': invoiceId,
+      });
+    }
+    final List<Map<String, Object?>> storedLines = await db.query(
+      invoicedItemTable,
+      where: 'invoiceId = ?',
+      whereArgs: [invoiceId],
+    );
+    if (storedLines.length != lines.length) {
+      throw StateError('Invoice lines were not stored');
+    }
+    invoice.id = id;
+    invoice.invoiceId = invoiceId;
+    return invoice;
+  }
+
+  Future<void> _insertReceiptRows(
+    DatabaseExecutor db,
+    List<Reciept> recieptList,
+    String fallbackPriceType,
+    DocDetails docDetails,
+  ) async {
+    for (final Reciept reciept in recieptList) {
+      final String mode = (reciept.payMode ?? fallbackPriceType).trim();
+      final bool isCheque = mode == 'Cheque';
+      final int nextCashReceLastNo = (docDetails.cashReceLastNo ?? 0) + 1;
+      final int nextBankReceLastNo = (docDetails.bankReceLastNo ?? 0) + 1;
+      final String recieptId = isCheque
+          ? '${docDetails.bankReceCode} -${nextBankReceLastNo.toString().padLeft(5, '0')}'
+          : '${docDetails.cashReceCode} -${nextCashReceLastNo.toString().padLeft(5, '0')}';
+      reciept.recieptId = recieptId;
+      await db.insert(
+        recieptTable,
+        Reciept(
+          balance: reciept.balance,
+          paid: reciept.paid,
+          userId: reciept.userId,
+          priceType: reciept.priceType,
+          dateTime: reciept.dateTime,
+          netTotal: reciept.netTotal,
+          recieptId: recieptId,
+          invoiceId: reciept.invoiceId,
+          chtAccAccNo: reciept.chtAccAccNo,
+          chequeAmount: reciept.chequeAmount,
+          chequeDate: reciept.chequeDate,
+          chequeNo: reciept.chequeNo,
+          bankCode: reciept.bankCode,
+          branchCode: reciept.branchCode,
+          accountNo: reciept.accountNo,
+          cashAmount: reciept.cashAmount,
+          creditAmount: reciept.creditAmount,
+          selectedAmount: reciept.selectedAmount,
+          payMode: reciept.payMode,
+        ).toJson(),
+      );
+      if (isCheque) {
+        docDetails.bankReceLastNo = nextBankReceLastNo;
+      } else {
+        docDetails.cashReceLastNo = nextCashReceLastNo;
+      }
+      await _writeDocDetailsOn(db, docDetails);
+    }
+  }
+
+  Future<void> _reduceStockOn(
+    DatabaseExecutor db,
+    List<LineItemsSelected> billedItems,
+    String? userId,
+    String ref,
+  ) async {
+    for (final LineItemsSelected billed in billedItems) {
+      final LineItems? item = billed.item;
+      double remaining = billed.selectedQuantity ?? 0;
+      if (item == null || remaining <= 0) {
+        continue;
+      }
+      final List<Map<String, Object?>> rows = await db.query(
+        lineItemsTable,
+        where:
+            'userId = ? AND $colGinStuHdrFgnRefCode = ? AND $colGinStuItemCode = ? AND $colGinBatchNo = ?',
+        whereArgs: [userId, ref, item.ginStuItemCode, item.ginBatchNo],
+        orderBy: '$colId ASC',
+      );
+      for (final Map<String, Object?> row in rows) {
+        if (remaining <= 0) {
+          break;
+        }
+        final double handsOnQty =
+            (row[colHandOnItemQty] as num?)?.toDouble() ?? 0;
+        final double take = remaining > handsOnQty ? handsOnQty : remaining;
+        await db.update(
+          lineItemsTable,
+          {colHandOnItemQty: handsOnQty - take},
           where: '$colId = ?',
           whereArgs: [row[colId]],
         );
@@ -1115,65 +1344,17 @@ class DatabaseHelper {
 
   Future<bool> insertReciept(
       List<Reciept> recieptList, String priceType) async {
-    String? userId = await Settings.getUserID();
-    Database db = await database;
-
-    List<int> successCollection = [];
-    for (var reciept in recieptList) {
-      DocDetails _docDetails = await getDocDetails();
-      final bool isCheque = priceType == 'Cheque';
-      final int nextCashReceLastNo = (_docDetails.cashReceLastNo ?? 0) + 1;
-      final int nextBankReceLastNo = (_docDetails.bankReceLastNo ?? 0) + 1;
-      //  int id = await db.insert(recieptTable, reciept.toJson());
-      await db.insert(
-        recieptTable,
-        Reciept(
-                //   id: _docDetails.receLastNo! + 1,
-                balance: reciept.balance,
-                paid: reciept.paid,
-                userId: reciept.userId,
-                priceType: reciept.priceType,
-                dateTime: reciept.dateTime,
-                netTotal: reciept.netTotal,
-                recieptId: isCheque
-                    ? '${_docDetails.bankReceCode} -${nextBankReceLastNo.toString().padLeft(5, '0')}'
-                    : '${_docDetails.cashReceCode} -${nextCashReceLastNo.toString().padLeft(5, '0')}',
-                invoiceId: reciept.invoiceId,
-                chtAccAccNo: reciept.chtAccAccNo,
-                chequeAmount: reciept.chequeAmount,
-                chequeDate: reciept.chequeDate,
-                chequeNo: reciept.chequeNo,
-                bankCode: reciept.bankCode,
-                branchCode: reciept.branchCode,
-                accountNo: reciept.accountNo,
-                cashAmount: reciept.cashAmount,
-                creditAmount: reciept.creditAmount,
-                selectedAmount: reciept.selectedAmount,
-                payMode: reciept.payMode)
-            .toJson(),
-      );
-      await updateDocDetails(DocDetails(
-        repCode: _docDetails.repCode,
-        invCode: _docDetails.invCode,
-        repName: _docDetails.repName,
-        cashReceCode: _docDetails.cashReceCode,
-        cashReceLastNo:
-            isCheque ? _docDetails.cashReceLastNo : nextCashReceLastNo,
-        bankReceCode: _docDetails.bankReceCode,
-        bankReceLastNo:
-            isCheque ? nextBankReceLastNo : _docDetails.bankReceLastNo,
-        repShortCode: _docDetails.repShortCode,
-        returnCode: _docDetails.returnCode,
-        invLastNo: _docDetails.invLastNo,
-        returnLastNo: _docDetails.returnLastNo,
-        docNoLength: _docDetails.docNoLength,
-      ));
-      successCollection
-          .add(isCheque ? nextBankReceLastNo : nextCashReceLastNo);
+    if (recieptList.isEmpty) {
+      return false;
     }
-    if (successCollection.length == recieptList.length) {
+    final Database db = await database;
+    try {
+      await db.transaction((Transaction txn) async {
+        final DocDetails doc = await _readDocDetailsOn(txn);
+        await _insertReceiptRows(txn, recieptList, priceType, doc);
+      });
       return true;
-    } else {
+    } catch (_) {
       return false;
     }
   }
