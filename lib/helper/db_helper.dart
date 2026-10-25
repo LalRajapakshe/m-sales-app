@@ -198,11 +198,15 @@ class DatabaseHelper {
     String path = join(await getDatabasesPath(), 'm_sales_1.6.2.db');
 
     // Open the database and create the table if it doesn't exist
-    return await openDatabase(
+    final Database db = await openDatabase(
       path,
       version: 1,
       onCreate: _onCreate,
     );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_banks_user_bank ON $banksTable ($colUserId, $colBankNo)',
+    );
+    return db;
   }
 
   // Create the user table
@@ -929,6 +933,10 @@ class DatabaseHelper {
       }
       final Map<String, dynamic> itemJson = item.item!.toJson();
       itemJson['docTime'] = docTime;
+      final String? returnReason = item.item!.returnReason;
+      if (returnReason != null && returnReason.isNotEmpty) {
+        itemJson['returnReason'] = returnReason;
+      }
       await db.insert(invoicedItemTable, <String, Object?>{
         'item': jsonEncode(itemJson),
         'selectedQuantity': item.selectedQuantity,
@@ -1101,6 +1109,10 @@ class DatabaseHelper {
       // also written to lineItemsTable, which has no docTime column.
       final Map<String, dynamic> itemJson = item.item!.toJson();
       itemJson['docTime'] = docTime;
+      final String? returnReason = item.item!.returnReason;
+      if (returnReason != null && returnReason.isNotEmpty) {
+        itemJson['returnReason'] = returnReason;
+      }
       LineItemsSelectedDb lineItemsSelectedDb = LineItemsSelectedDb(
           item: jsonEncode(itemJson),
           selectedQuantity: item.selectedQuantity,
@@ -1459,6 +1471,62 @@ class DatabaseHelper {
     );
     List<Bank> result = data.map((e) => Bank.fromJson(e)).toList();
     return result;
+  }
+
+  Future<List<BankAndCode>> getDistinctBanksByUserId(String userId) async {
+    final db = await database;
+    final List<Map<String, Object?>> data = await db.rawQuery(
+      '''
+      SELECT $colBankNo AS bankNo, MIN($colBranchName) AS branchName
+      FROM $banksTable
+      WHERE $colUserId = ?
+      GROUP BY $colBankNo
+      ORDER BY branchName
+      ''',
+      [userId],
+    );
+    return data.map((Map<String, Object?> row) {
+      final String branchName = row['branchName']?.toString() ?? '';
+      final String bankName = branchName.split('~').first;
+      return BankAndCode(
+        bankName: bankName,
+        bankCode: row['bankNo']?.toString(),
+      );
+    }).toList();
+  }
+
+  Future<List<Bank>> searchBranchesByName({
+    required String userId,
+    required String bankNo,
+    required String branchQuery,
+    int limit = 30,
+  }) async {
+    final String needle = branchQuery.trim();
+    if (userId.isEmpty || bankNo.isEmpty || needle.isEmpty) {
+      return [];
+    }
+    final String escaped = needle
+        .replaceAll(r'\', r'\\')
+        .replaceAll('%', r'\%')
+        .replaceAll('_', r'\_');
+    final int safeLimit = limit < 1 ? 30 : limit;
+    final db = await database;
+    final List<Map<String, Object?>> data = await db.rawQuery(
+      '''
+      SELECT *
+      FROM $banksTable
+      WHERE $colUserId = ?
+        AND $colBankNo = ?
+        AND substr($colBranchName, instr($colBranchName, '~') + 1) LIKE ? ESCAPE '\\'
+      ORDER BY substr($colBranchName, instr($colBranchName, '~') + 1)
+      LIMIT $safeLimit
+      ''',
+      [userId, bankNo, '%$escaped%'],
+    );
+    return data
+        .map((Map<String, Object?> row) =>
+            Bank.fromJson(Map<String, dynamic>.from(row)))
+        .toList();
   }
 
   Future<int?> insertDoc(DocDetails docDetails) async {

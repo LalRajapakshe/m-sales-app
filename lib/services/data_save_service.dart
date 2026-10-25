@@ -243,6 +243,7 @@ class SaveDataService {
         final double qty = itm.selectedQuantity ?? 0.00;
         final double unitVat = getVatForItem(
             unitPrice, inv.vatIncExc!, inv.tax! != 0.00 ? true : false);
+        final bool isReturnLine = inv.isReturn == 'true';
         itemList.add(Item(
             headerId: inv.items!.indexOf(itm),
             itemCode: itm.item!.ginStuAlise,
@@ -256,7 +257,12 @@ class SaveDataService {
             grossAmount:
                 (inv.tax! != 0.00 ? unitPrice - unitVat : unitPrice) * qty,
             netAmount: unitPrice * qty,
-            isSync: true));
+            isSync: true,
+            batchNo: isReturnLine ? itm.item!.ginBatchNo : null,
+            isFresh: isReturnLine ? itm.item!.isFresh : null,
+            isExpired: isReturnLine ? itm.item!.isExpired : null,
+            isDamaged: isReturnLine ? itm.item!.isDamaged : null,
+            returnReason: isReturnLine ? itm.item!.returnReason : null));
       }
       String? docTime = inv.items!.isNotEmpty ? inv.items!.first.docTime : null;
       if (docTime == null) {

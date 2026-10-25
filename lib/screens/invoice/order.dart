@@ -39,94 +39,128 @@ class _OrderPageState extends State<OrderPage> {
   GinResponse ginResponse = GinResponse.empty();
   bool plusClicked = false;
   String priceType = 'Cash';
+  int _priceLoad = 0;
 
   SettingTypes settingType = SettingTypes.empty();
 
   @override
   void initState() {
     super.initState();
-    _loadOrder();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadOrder();
+    });
   }
 
   Future<void> _loadOrder() async {
     if (!mounted) {
       return;
     }
-    priceType = Provider.of<CartService>(context, listen: false).getPriceType;
-    final String refCode = await Settings.getGinStuHdrFgnRefCode() ?? '';
-    final String userId = widget.customer.userId ?? '';
-    if (userId.isNotEmpty) {
-      await getPrices(userId, refCode);
-    }
-    if (!mounted) {
-      return;
-    }
+    final CartService cart = Provider.of<CartService>(context, listen: false);
+    final String mode = cart.priceType;
+    priceType = (mode == 'Cheque' || mode == 'Credit') ? mode : 'Cash';
+    cart.priceType = priceType;
     await getData();
   }
 
   getMasterData() async {
     Loading().startLoading(context);
-    finalItemListWithMinMax = [];
-    itemList = [];
-    finalItemList = [];
-    listItemsFiltered = [];
-    String refCode = await Settings.getGinStuHdrFgnRefCode() ?? '';
-    await getPrices(widget.customer.userId!, refCode);
-    await getData();
-    Loading().stopLoading(context);
+    try {
+      finalItemListWithMinMax = [];
+      itemList = [];
+      finalItemList = [];
+      listItemsFiltered = [];
+      await getData();
+    } finally {
+      Loading().stopLoading(context);
+    }
   }
 
-  getPrices(String userId, String refCode) async {
+  Future<void> _assignPriceType(List<LineItems> lines, int load) async {
     final int? priceTableCode = widget.customer.chtAccPriceTblCode;
-    if (priceTableCode == null) {
+    if (priceTableCode == null || lines.isEmpty || load != _priceLoad) {
       return;
     }
-    final List<LineItems> items = await DatabaseHelper.instance
-        .getLineItemsByUserIdAndRefCode(userId, refCode);
+    final String settingsUser = await Settings.getUserID() ?? '';
+    final String customerUser = widget.customer.userId ?? '';
     final List<LineItems> updated = [];
-    for (final LineItems item in items) {
+    for (final LineItems item in lines) {
+      if (load != _priceLoad) {
+        return;
+      }
       final int? itemCode = item.ginStuItemCode;
-      if (itemCode == null) {
+      if (itemCode == null || itemCode == 0) {
         continue;
       }
-      final double? price = await DatabaseHelper.instance.getPriceFromPriceTable(
-        userId,
-        priceTableCode,
-        itemCode,
-        priceType,
-        batchCode: item.ginBatchNo,
-      );
+      final List<String> userIds = [];
+      for (final String? id in [item.userId, customerUser, settingsUser]) {
+        final String value = id?.trim() ?? '';
+        if (value.isNotEmpty && !userIds.contains(value)) {
+          userIds.add(value);
+        }
+      }
+      double? price;
+      for (final String userId in userIds) {
+        price = await DatabaseHelper.instance.getPriceFromPriceTable(
+          userId,
+          priceTableCode,
+          itemCode,
+          priceType,
+          batchCode: item.ginBatchNo,
+        );
+        if (price != null) {
+          break;
+        }
+      }
       if (price == null) {
         continue;
       }
       item.itMstDefualtPrice = price;
       updated.add(item);
     }
-    if (updated.isNotEmpty) {
+    if (updated.isNotEmpty && load == _priceLoad) {
       await DatabaseHelper.instance.updateLineItemsPrice(updated);
     }
   }
 
   getData() async {
+    final int load = ++_priceLoad;
     print("--------------------ORDER--------------------");
 
     print("--------------------ORDER--------------------");
 
+    final CartService cart = Provider.of<CartService>(context, listen: false);
+    final String mode = cart.getPriceType;
+    if (mode == 'Cash' || mode == 'Cheque' || mode == 'Credit') {
+      priceType = mode;
+    } else {
+      priceType = 'Cash';
+      cart.priceType = priceType;
+    }
+    final Map<String, double> selectedByItem = {};
+    if (cart.finalItemWithMinMaxList.isNotEmpty) {
+      for (final LineItemsWithMinMax row in cart.finalItemWithMinMaxList.first) {
+        final String code = row.ginStuItemCode?.toString() ?? '';
+        if (code.isNotEmpty && row.selectedQty != null) {
+          selectedByItem[code] = row.selectedQty!;
+        }
+      }
+    }
     finalItemListWithMinMax = [];
-    finalItemListWithMinMax = Provider.of<CartService>(context, listen: false)
-            .finalItemWithMinMaxList
-            .isNotEmpty
-        ? Provider.of<CartService>(context, listen: false)
-            .finalItemWithMinMaxList
-            .first
-        : [];
-    priceType = Provider.of<CartService>(context, listen: false).getPriceType;
+    finalItemList = [];
+    listItemsFiltered = [];
     String userId = await Settings.getUserID() ?? '';
+    if (!mounted || load != _priceLoad) {
+      return;
+    }
     String? ginStuHdrFgnRefCode = await Settings.getGinStuHdrFgnRefCode();
     settingType = await DatabaseHelper.instance.getSettingType();
     ginResponse = await DatabaseHelper.instance
         .getGinResponses(userId, ginStuHdrFgnRefCode.toString());
     itemList = ginResponse.lineItems ?? [];
+    await _assignPriceType(itemList, load);
+    if (!mounted || load != _priceLoad) {
+      return;
+    }
     List<String> checkedCodes = [];
     bool isChecked = false;
     if (itemList != []) {
@@ -169,7 +203,17 @@ class _OrderPageState extends State<OrderPage> {
         }
       }
       checkForPriceRanges();
+      for (final LineItemsWithMinMax row in finalItemListWithMinMax) {
+        final String code = row.ginStuItemCode?.toString() ?? '';
+        final double? qty = selectedByItem[code];
+        if (qty != null) {
+          row.selectedQty = qty;
+        }
+      }
       fliterBatchWise();
+    }
+    if (!mounted || load != _priceLoad) {
+      return;
     }
     setState(() {
       isLoading = false;

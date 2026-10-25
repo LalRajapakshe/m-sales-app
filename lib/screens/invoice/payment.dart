@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
@@ -56,9 +58,12 @@ class _PaymentPageState extends State<PaymentPage> {
   String? selectedBank;
   String selectedBankCode = '';
   String selectedBranchCode = '';
-  List<Bank> bankAllList = [];
   List<BankAndCode> bankFilteredList = [];
   List<Bank> bankBarnchNameList = [];
+  Timer? _branchSearchTimer;
+  int _branchSearchToken = 0;
+  bool _suppressBranchSearch = false;
+  bool _branchSearchSettled = false;
   String selectedDate = '';
   DateTime date = DateTime.now();
   List<Cheque> chequeList = [];
@@ -90,6 +95,12 @@ class _PaymentPageState extends State<PaymentPage> {
     getData();
   }
 
+  @override
+  void dispose() {
+    _branchSearchTimer?.cancel();
+    super.dispose();
+  }
+
   void _loadCartLines() {
     allItems = [];
     final List<List<LineItemsSelected>> cart =
@@ -112,21 +123,8 @@ class _PaymentPageState extends State<PaymentPage> {
     grossTotal = Provider.of<CartService>(context, listen: false).grossTotal;
     tax = Provider.of<CartService>(context, listen: false).tax;
     userId = await Settings.getUserID();
-    bankAllList = await DatabaseHelper.instance.getBanksByUserId(userId!);
-    List<String> bankCodeList = [];
-
-    print("--------------INV CHECK------------------");
-
-    print("--------------INV CHECK------------------");
-
-    for (var bank in bankAllList) {
-      if (!bankCodeList.contains(bank.bankNo)) {
-        bankFilteredList.add(BankAndCode(
-            bankName: bank.branchName!.split('~').first,
-            bankCode: bank.bankNo));
-        bankCodeList.add(bank.bankNo!);
-      }
-    }
+    bankFilteredList =
+        await DatabaseHelper.instance.getDistinctBanksByUserId(userId!);
     settingType = await DatabaseHelper.instance.getSettingType();
     priceType = Provider.of<CartService>(context, listen: false).getPriceType;
     if (priceType == 'Credit') {
@@ -137,6 +135,63 @@ class _PaymentPageState extends State<PaymentPage> {
     qty = 0;
     getTotalQty();
     setState(() {});
+  }
+
+  String _branchLabel(Bank bank) {
+    final String name = bank.branchName?.split('~').last.trim() ?? '';
+    final String code = bank.branchNo ?? '';
+    if (name.isEmpty) {
+      return code;
+    }
+    if (code.isEmpty) {
+      return name;
+    }
+    return '$name - $code';
+  }
+
+  void _clearBranchSearch() {
+    _branchSearchTimer?.cancel();
+    _branchSearchToken++;
+    bankBarnchNameList = [];
+    menuBranchController.text = '';
+    selectedBranchCode = '';
+    _branchSearchSettled = false;
+  }
+
+  void _scheduleBranchSearch(
+    String value,
+    BuildContext dialogContext,
+    void Function(void Function()) setPopUpState,
+  ) {
+    _branchSearchTimer?.cancel();
+    final String query = value.trim();
+    final int token = ++_branchSearchToken;
+    if (dialogContext.mounted) {
+      setPopUpState(() {
+        bankBarnchNameList = [];
+        _branchSearchSettled = false;
+      });
+    }
+    if ((userId ?? '').isEmpty ||
+        selectedBankCode.isEmpty ||
+        query.length < 2) {
+      return;
+    }
+    _branchSearchTimer = Timer(const Duration(milliseconds: 300), () async {
+      final List<Bank> matches =
+          await DatabaseHelper.instance.searchBranchesByName(
+        userId: userId!,
+        bankNo: selectedBankCode,
+        branchQuery: query,
+      );
+      if (!mounted || !dialogContext.mounted || token != _branchSearchToken) {
+        return;
+      }
+      setPopUpState(() {
+        bankBarnchNameList = matches;
+        _branchSearchSettled = true;
+      });
+    });
   }
 
   getTotalQty() {
@@ -170,6 +225,9 @@ class _PaymentPageState extends State<PaymentPage> {
   double _paidValue() {
     if (priceType == 'Cash') {
       return _cashValue();
+    }
+    if (priceType == 'Cheque') {
+      return chequePaid;
     }
     return _cashValue() + chequePaid;
   }
@@ -211,14 +269,8 @@ class _PaymentPageState extends State<PaymentPage> {
         return;
       }
     } else if (priceType == 'Cheque') {
-      final double? cash = _readAmountOrZero(cashController.text);
-      if (cash == null) {
-        _showError('Enter a valid cash amount');
-        return;
-      }
-      if (!_moneyEquals(cash + chequePaid, netTotal)) {
-        _showError(
-            'Cheque and cash receipts must equal the invoice net amount');
+      if (!_moneyEquals(chequePaid, netTotal)) {
+        _showError('Cheque receipt must equal the invoice net amount');
         return;
       }
     } else {
@@ -314,7 +366,7 @@ class _PaymentPageState extends State<PaymentPage> {
             paid: paid));
       }
     }
-    if (cashAmount != null && cashAmount > 0) {
+    if (priceType != 'Cheque' && cashAmount != null && cashAmount > 0) {
       recieptList.add(Reciept(
           balance: receiptBalance,
           dateTime: formatter.format(now),
@@ -422,33 +474,34 @@ class _PaymentPageState extends State<PaymentPage> {
                     ),
                     const SizedBox(height: 10),
 
-                    Row(
-                      children: [
-                        const Text('Cash'),
-                        const SizedBox(width: 35),
-                        Expanded(
-                          child: CustomTextField(
-                            name: 'cash',
-                            controller: cashController,
-                            hint: "LKR 00.00",
-                            readOnly: _isToggled, // Set readOnly here
-                            onChange: (v) {
-                              setState(() {
-                                cashBalance =
-                                    double.tryParse(v?.toString().trim() ?? '') ??
-                                        0;
-                              });
-                            },
-                            prefixIcon: Icons.monetization_on_outlined,
-                            textInputType:
-                                const TextInputType.numberWithOptions(),
-                            obscureText: false,
-                            textCapitalization: TextCapitalization.words,
+                    if (priceType != 'Cheque')
+                      Row(
+                        children: [
+                          const Text('Cash'),
+                          const SizedBox(width: 35),
+                          Expanded(
+                            child: CustomTextField(
+                              name: 'cash',
+                              controller: cashController,
+                              hint: "LKR 00.00",
+                              readOnly: _isToggled, // Set readOnly here
+                              onChange: (v) {
+                                setState(() {
+                                  cashBalance = double.tryParse(
+                                          v?.toString().trim() ?? '') ??
+                                      0;
+                                });
+                              },
+                              prefixIcon: Icons.monetization_on_outlined,
+                              textInputType:
+                                  const TextInputType.numberWithOptions(),
+                              obscureText: false,
+                              textCapitalization: TextCapitalization.words,
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
+                        ],
+                      ),
+                    if (priceType != 'Cheque') const SizedBox(height: 10),
                     if (priceType == 'Credit')
                       Row(
                         children: [
@@ -740,10 +793,9 @@ class _PaymentPageState extends State<PaymentPage> {
         chqAmountController.text = "";
         isVisibleBranchList = false;
         menuBankController.text = '';
-        menuBranchController.text = '';
+        _clearBranchSearch();
         selectedBank = null;
         selectedBankCode = '';
-        selectedBranchCode = '';
         selectedDate = "";
         chqNoController.text = "";
         dateController.text = "";
@@ -777,10 +829,9 @@ class _PaymentPageState extends State<PaymentPage> {
     dateController.text = "";
     isVisibleBranchList = false;
     menuBankController.text = '';
-    menuBranchController.text = '';
+    _clearBranchSearch();
     selectedBank = null;
     selectedBankCode = '';
-    selectedBranchCode = '';
     isBankError = false;
     isBranchError = false;
   }
@@ -821,12 +872,9 @@ class _PaymentPageState extends State<PaymentPage> {
                         label: const Text('Select Bank'),
                         onSelected: (BankAndCode? bank) {
                           setPopUpState(() {
-                            bankBarnchNameList = bankAllList.where((bnk) {
-                              return bnk.bankNo == bank!.bankCode;
-                            }).toList();
+                            _clearBranchSearch();
                             selectedBankCode = bank?.bankCode ?? '';
-                            menuBranchController.text = '';
-                            isVisibleBranchList = true;
+                            isVisibleBranchList = selectedBankCode.isNotEmpty;
                             isBankError = false;
                           });
                         },
@@ -859,45 +907,67 @@ class _PaymentPageState extends State<PaymentPage> {
                       ),
                     if (isVisibleBranchList)
                       const SizedBox(
-                        height: 30,
+                        height: 16,
                       ),
                     if (isVisibleBranchList)
-                      DropdownButtonHideUnderline(
-                        child: DropdownMenu<Bank>(
-                          controller: menuBranchController,
-                          menuHeight: MediaQuery.of(context).size.height / 2,
-                          width: MediaQuery.of(context).size.width - 100,
-                          hintText: "Search Branch",
-                          requestFocusOnTap: true,
-                          enableFilter: true,
-                          menuStyle: MenuStyle(
-                            backgroundColor: MaterialStateProperty.all<Color>(
-                                Colors.orange.shade100),
-                          ),
-                          label: const Text('Select Branch'),
-                          onSelected: (Bank? bank) {
-                            setPopUpState(() {
-                              selectedBranchCode = bank?.branchNo ?? '';
-                              isBranchError = false;
-                            });
-                          },
-                          dropdownMenuEntries: bankBarnchNameList
-                              .map<DropdownMenuEntry<Bank>>((Bank bank) {
-                            return DropdownMenuEntry<Bank>(
-                              value: bank,
-                              label:
-                                  '${bank.branchName?.split('~').last ?? ''} - ${bank.branchNo}',
+                      TextField(
+                        controller: menuBranchController,
+                        decoration: const InputDecoration(
+                          labelText: 'Branch name',
+                          hintText: 'Type branch name',
+                        ),
+                        onChanged: (String value) {
+                          if (_suppressBranchSearch) {
+                            return;
+                          }
+                          selectedBranchCode = '';
+                          _scheduleBranchSearch(
+                            value,
+                            context,
+                            setPopUpState,
+                          );
+                        },
+                      ),
+                    if (isVisibleBranchList &&
+                        menuBranchController.text.trim().isNotEmpty &&
+                        menuBranchController.text.trim().length < 2)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 6),
+                        child: Text('Type at least 2 letters'),
+                      ),
+                    if (isVisibleBranchList &&
+                        _branchSearchSettled &&
+                        selectedBranchCode.isEmpty &&
+                        bankBarnchNameList.isEmpty &&
+                        menuBranchController.text.trim().length >= 2)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 6),
+                        child: Text('No matching branch'),
+                      ),
+                    if (isVisibleBranchList && bankBarnchNameList.isNotEmpty)
+                      SizedBox(
+                        height: 180,
+                        child: ListView.builder(
+                          itemCount: bankBarnchNameList.length,
+                          itemBuilder: (BuildContext context, int index) {
+                            final Bank branch = bankBarnchNameList[index];
+                            final String label = _branchLabel(branch);
+                            return ListTile(
+                              dense: true,
+                              title: Text(label),
+                              onTap: () {
+                                _branchSearchTimer?.cancel();
+                                _branchSearchToken++;
+                                _suppressBranchSearch = true;
+                                menuBranchController.text = label;
+                                _suppressBranchSearch = false;
+                                setPopUpState(() {
+                                  selectedBranchCode = branch.branchNo ?? '';
+                                  bankBarnchNameList = [];
+                                  isBranchError = false;
+                                });
+                              },
                             );
-                          }).toList(),
-                          searchCallback: (entries, query) {
-                            if (query.isEmpty) {
-                              return null;
-                            }
-                            final int index = entries.indexWhere(
-                                (DropdownMenuEntry<Bank> entry) =>
-                                    entry.label == query);
-
-                            return index != -1 ? index : null;
                           },
                         ),
                       ),

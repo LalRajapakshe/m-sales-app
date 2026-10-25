@@ -19,12 +19,21 @@ class ShopReturnPage extends StatefulWidget {
 }
 
 class _ShopReturnPageState extends State<ShopReturnPage> {
+  static const List<String> returnReasons = <String>[
+    'Fresh',
+    'Expired',
+    'Damaged',
+    'Discoloration',
+    'Bag damage',
+  ];
+
   String? userId = '';
   List<ItemTableItem> itemList = [];
   List<Map<String, String>> selectedItemData = [];
   List<Map<String, String>> selectedItemDataTemp = [];
   List<LineItemsSelected> allItems = [];
   SettingTypes settingType = SettingTypes.empty();
+  bool _saving = false;
 
   // Controllers for TextFields
   List<TextEditingController> batchNoControllers = [];
@@ -46,91 +55,103 @@ class _ShopReturnPageState extends State<ShopReturnPage> {
     }
   }
 
+  void _applyReturnReason(Map<String, String> item, String reason) {
+    item['returnReason'] = reason;
+    item['fresh'] = reason == 'Fresh' ? 'YES' : 'NO';
+    item['isExpired'] = reason == 'Expired' ? 'YES' : 'NO';
+    item['isDamaged'] = reason == 'Damaged' ? 'YES' : 'NO';
+  }
+
+  double? _positiveNumber(String text) {
+    final double? value = double.tryParse(text.trim());
+    if (value == null || value <= 0) {
+      return null;
+    }
+    return value;
+  }
+
   saveReturns() async {
-    bool isValid = true;
-    for (var ctr in batchNoControllers) {
-      if (ctr.text == '' || ctr.text.isEmpty) {
-        isValid = false;
-      }
-    }
-    for (var ctr in itemQuantityControllers) {
-      if (ctr.text == '' || ctr.text.isEmpty) {
-        isValid = false;
-      }
-    }
-    for (var ctr in itemRateControllers) {
-      if (ctr.text == '' || ctr.text.isEmpty) {
-        isValid = false;
-      }
-    }
-    for (var ctr in itemQuantityControllers) {
-      if (double.parse(ctr.text) == 0.00) {
-        isValid = false;
-      }
-    }
-    for (var ctr in itemRateControllers) {
-      if (double.parse(ctr.text) == 0.00) {
-        isValid = false;
-      }
-    }
-    for (var itm in selectedItemData) {
-      if (itm['isExpired'] == 'NO' && itm['isDamaged'] == 'NO') {
-        isValid = false;
-      }
+    if (_saving) {
+      return;
     }
     if (selectedItemData.isEmpty) {
-      isValid = false;
-      return Get.snackbar(
+      Get.snackbar(
         'Error',
         'Add Items',
         backgroundColor: Colors.red,
         colorText: Colors.white,
       );
+      return;
     }
 
-    if (isValid) {
+    String? errorMessage;
+    for (int i = 0; i < selectedItemData.length; i++) {
+      final Map<String, String> item = selectedItemData[i];
+      item['batchNo'] = batchNoControllers[i].text.trim();
+      item['itemQuantity'] = itemQuantityControllers[i].text.trim();
+      item['itemPrice'] = itemRateControllers[i].text.trim();
+      if (item['batchNo']!.isEmpty ||
+          _positiveNumber(item['itemQuantity']!) == null ||
+          _positiveNumber(item['itemPrice']!) == null) {
+        errorMessage = 'Fill Values';
+        break;
+      }
+      final String reason = item['returnReason'] ?? '';
+      if (!returnReasons.contains(reason)) {
+        errorMessage = 'Select return reason';
+        break;
+      }
+    }
+    if (errorMessage != null) {
+      Get.snackbar(
+        'Error',
+        errorMessage,
+        backgroundColor: Colors.red,
+        colorText: Colors.white,
+      );
+      return;
+    }
+
+    _saving = true;
+    allItems = [];
+    try {
       DateTime now = DateTime.now();
       DateFormat formatter = DateFormat('yyyy-MM-dd HH:mm:ss');
       double totalQty = 0.0;
       double grossNetTotal = 0.00;
+      final List<LineItems> ginLines = ginResponse.lineItems ?? <LineItems>[];
       for (int i = 0; i < selectedItemData.length; i++) {
-        double _handsOnQty = 0;
-        totalQty = totalQty +
-            double.parse(selectedItemData[i]['itemQuantity'].toString());
-        grossNetTotal = grossNetTotal +
-            (double.tryParse(selectedItemData[i]['itemPrice'].toString())! *
-                double.parse(selectedItemData[i]['itemQuantity'].toString()));
+        final double qty = _positiveNumber(selectedItemData[i]['itemQuantity']!)!;
+        final double rate = _positiveNumber(selectedItemData[i]['itemPrice']!)!;
+        totalQty = totalQty + qty;
+        grossNetTotal = grossNetTotal + (rate * qty);
         ItemTableItem item = itemList.firstWhere((itm) {
           return itm.itMstCode.toString() == selectedItemData[i]['itemId'];
         });
-        if (ginResponse.lineItems != null && ginResponse.lineItems != []) {
-          _handsOnQty = ginResponse.lineItems!.firstWhere(
-                (itm) {
-                  return itm.ginBatchNo == selectedItemData[i]['batchNo'] &&
-                      itm.ginStuItemCode.toString() ==
-                          selectedItemData[i]['itemId'];
-                },
-                orElse: () => LineItems(handsOnQty: 0.00),
-              ).handsOnQty ??
-              0.00 +
-                  double.parse(selectedItemData[i]['itemQuantity'].toString());
+        double handsOnQty = qty;
+        for (final LineItems ginLine in ginLines) {
+          if (ginLine.ginBatchNo == selectedItemData[i]['batchNo'] &&
+              ginLine.ginStuItemCode.toString() ==
+                  selectedItemData[i]['itemId']) {
+            handsOnQty = (ginLine.handsOnQty ?? 0) + qty;
+            break;
+          }
         }
         allItems.add(LineItemsSelected(
-            selectedQuantity:
-                double.parse(selectedItemData[i]['itemQuantity'].toString()),
+            selectedQuantity: qty,
             item: LineItems(
                 userId: userId,
                 ginStuAlise: item.itMstAlias,
-                handsOnQty: _handsOnQty,
+                handsOnQty: handsOnQty,
                 ginStuName: item.itMstDescription,
                 isFresh: selectedItemData[i]['fresh'],
                 isDamaged: selectedItemData[i]['isDamaged'],
                 isExpired: selectedItemData[i]['isExpired'],
+                returnReason: selectedItemData[i]['returnReason'],
                 ginBatchNo: selectedItemData[i]['batchNo'],
                 ginStuItemCode:
                     int.tryParse(selectedItemData[i]['itemId'].toString()),
-                itMstDefualtPrice: double.tryParse(
-                    selectedItemData[i]['itemPrice'].toString()))));
+                itMstDefualtPrice: rate)));
       }
       Invoice invoice = Invoice(
           userId: userId,
@@ -144,8 +165,8 @@ class _ShopReturnPageState extends State<ShopReturnPage> {
           chtAccAccNo: widget.customer.chtAccAccNo.toString(),
           payMode: 'N/A',
           isReturn: 'true');
-      int? _id = await DatabaseHelper.instance.insertInvoice(invoice);
-      if (_id != null) {
+      int? savedId = await DatabaseHelper.instance.insertInvoice(invoice);
+      if (savedId != null) {
         setState(() {
           selectedItemData = [];
           allItems = [];
@@ -160,6 +181,7 @@ class _ShopReturnPageState extends State<ShopReturnPage> {
           colorText: Colors.white,
         );
       } else {
+        allItems = [];
         Get.snackbar(
           'Error',
           'Not saved',
@@ -167,13 +189,16 @@ class _ShopReturnPageState extends State<ShopReturnPage> {
           colorText: Colors.white,
         );
       }
-    } else {
+    } catch (error) {
+      allItems = [];
       Get.snackbar(
         'Error',
-        'Fill Values',
+        'Not saved',
         backgroundColor: Colors.red,
         colorText: Colors.white,
       );
+    } finally {
+      _saving = false;
     }
   }
 
@@ -217,70 +242,103 @@ class _ShopReturnPageState extends State<ShopReturnPage> {
 
   // Function to show item list in a popup to select from
   void _showAddItemPopup(BuildContext context) {
+    final TextEditingController searchController = TextEditingController();
     showDialog(
       context: context,
       builder: (BuildContext context) {
-        return AlertDialog(
-          content: SizedBox(
-            width: MediaQuery.of(context).size.width * 0.9,
-            height: MediaQuery.of(context).size.height * 0.7,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 8.0),
-                  child: TextField(
-                    decoration: InputDecoration(
-                      hintText: 'Search...',
-                      prefixIcon: Icon(Icons.search),
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: ListView.builder(
-                    itemCount: itemList.length,
-                    itemBuilder: (context, index) {
-                      final item = itemList[index];
-                      return Card(
-                        color: Colors.orange[50],
-                        child: ListTile(
-                          title: Text(
-                            item.itMstDescription?.toString() ?? '',
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          subtitle: Text(item.itMstCode?.toString() ?? ''),
-                          trailing: Text(
-                            '${item.itMstDefaultPrice?.toString() ?? ''} LKR',
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          onTap: () {
-                            setState(() {
-                              selectedItemData.add({
-                                'itemId': item.itMstCode?.toString() ?? '',
-                                'itemName':
-                                    item.itMstDescription?.toString() ?? '',
-                                'fresh': 'NO',
-                                'isExpired': 'NO',
-                                'isDamaged': 'NO'
-                              });
-
-                              // Reinitialize controllers whenever a new item is added
-                              initializeControllers();
-                            });
-                            Navigator.of(context).pop(); // Close the dialog
-                          },
+        String query = '';
+        return StatefulBuilder(
+          builder: (BuildContext context, StateSetter setDialogState) {
+            final String needle = query.trim().toLowerCase();
+            final List<ItemTableItem> filtered = itemList.where((item) {
+              if (needle.isEmpty) {
+                return true;
+              }
+              final String name =
+                  (item.itMstDescription ?? '').toLowerCase();
+              final String code = item.itMstCode?.toString() ?? '';
+              return name.contains(needle) || code.contains(needle);
+            }).toList();
+            return AlertDialog(
+              content: SizedBox(
+                width: MediaQuery.of(context).size.width * 0.9,
+                height: MediaQuery.of(context).size.height * 0.7,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8.0),
+                      child: TextField(
+                        controller: searchController,
+                        decoration: const InputDecoration(
+                          hintText: 'Search...',
+                          prefixIcon: Icon(Icons.search),
                         ),
-                      );
-                    },
-                  ),
-                )
-              ],
-            ),
-          ),
+                        onChanged: (value) {
+                          setDialogState(() {
+                            query = value;
+                          });
+                        },
+                      ),
+                    ),
+                    Expanded(
+                      child: filtered.isEmpty
+                          ? const Center(child: Text('No items'))
+                          : ListView.builder(
+                              itemCount: filtered.length,
+                              itemBuilder: (context, index) {
+                                final item = filtered[index];
+                                final String price =
+                                    item.itMstDefaultPrice?.toString() ?? '';
+                                return Card(
+                                  color: Colors.orange[50],
+                                  child: ListTile(
+                                    title: Text(
+                                      item.itMstDescription?.toString() ?? '',
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.bold),
+                                    ),
+                                    subtitle:
+                                        Text(item.itMstCode?.toString() ?? ''),
+                                    trailing: Text(
+                                      '$price LKR',
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.bold),
+                                    ),
+                                    onTap: () {
+                                      setState(() {
+                                        selectedItemData.add({
+                                          'itemId':
+                                              item.itMstCode?.toString() ?? '',
+                                          'itemName': item.itMstDescription
+                                                  ?.toString() ??
+                                              '',
+                                          'fresh': 'NO',
+                                          'isExpired': 'NO',
+                                          'isDamaged': 'NO',
+                                          'returnReason': '',
+                                          'itemQuantity': '',
+                                          'batchNo': '',
+                                          'itemPrice': price,
+                                        });
+                                        initializeControllers();
+                                      });
+                                      Navigator.of(context).pop();
+                                    },
+                                  ),
+                                );
+                              },
+                            ),
+                    )
+                  ],
+                ),
+              ),
+            );
+          },
         );
       },
-    );
+    ).whenComplete(searchController.dispose);
   }
 
   @override
@@ -357,9 +415,7 @@ class _ShopReturnPageState extends State<ShopReturnPage> {
                     itemCount: selectedItemData.length,
                     itemBuilder: (context, index) {
                       final item = selectedItemData[index];
-                      final isFresh = item['fresh'] == 'YES';
-                      final isExpired = item['isExpired'] == 'YES';
-                      final isDamaged = item['isDamaged'] == 'YES';
+                      final String reason = item['returnReason'] ?? '';
 
                       return Padding(
                         padding: const EdgeInsets.symmetric(vertical: 8.0),
@@ -411,23 +467,6 @@ class _ShopReturnPageState extends State<ShopReturnPage> {
                               child: Row(
                                 crossAxisAlignment: CrossAxisAlignment.end,
                                 children: [
-                                  // Checkbox for "Fresh"
-                                  Row(
-                                    children: [
-                                      Checkbox(
-                                        value: isFresh,
-                                        onChanged: (bool? value) {
-                                          setState(() {
-                                            item['fresh'] =
-                                                value! ? 'YES' : 'NO';
-                                          });
-                                        },
-                                      ),
-                                      const Text("Fresh"),
-                                    ],
-                                  ),
-                                  const SizedBox(width: 10),
-                                  // Quantity Input
                                   SizedBox(
                                     width:
                                         MediaQuery.of(context).size.width / 4,
@@ -504,42 +543,29 @@ class _ShopReturnPageState extends State<ShopReturnPage> {
                                 ],
                               ),
                             ),
-                            const Row(
-                              children: [
-                                const Text("Return Reason"),
-                              ],
-                            ),
-                            Row(
-                              children: [
-                                Row(
-                                  children: [
-                                    Checkbox(
-                                      value: isExpired,
-                                      onChanged: (bool? value) {
-                                        setState(() {
-                                          item['isExpired'] =
-                                              value! ? 'YES' : 'NO';
-                                        });
-                                      },
+                            DropdownButtonFormField<String>(
+                              value: returnReasons.contains(reason)
+                                  ? reason
+                                  : null,
+                              decoration: const InputDecoration(
+                                labelText: 'Return reason',
+                              ),
+                              items: returnReasons
+                                  .map(
+                                    (String option) => DropdownMenuItem<String>(
+                                      value: option,
+                                      child: Text(option),
                                     ),
-                                    const Text("Expired"),
-                                  ],
-                                ),
-                                Row(
-                                  children: [
-                                    Checkbox(
-                                      value: isDamaged,
-                                      onChanged: (bool? value) {
-                                        setState(() {
-                                          item['isDamaged'] =
-                                              value! ? 'YES' : 'NO';
-                                        });
-                                      },
-                                    ),
-                                    const Text("Damaged"),
-                                  ],
-                                ),
-                              ],
+                                  )
+                                  .toList(),
+                              onChanged: (String? value) {
+                                if (value == null) {
+                                  return;
+                                }
+                                setState(() {
+                                  _applyReturnReason(item, value);
+                                });
+                              },
                             )
                           ],
                         ),
@@ -571,17 +597,7 @@ class _ShopReturnPageState extends State<ShopReturnPage> {
                     'Save',
                     style: TextStyle(fontSize: 15.0, color: Colors.white),
                   ),
-                  onPressed: () {
-                    // Print selectedItemData with updated values
-                    // for (var item in selectedItemData) {
-                    //   print(
-                    //       "Item: ${item['itemName']}, Quantity: ${item['itemQuantity']}, Batch No: ${item['batchNo']}, Fresh: ${item['fresh']}");
-                    // }
-                    saveReturns();
-                    setState(() {
-                      // selectedItemData = []; // Clear the list
-                    });
-                  },
+                  onPressed: saveReturns,
                 ),
               ),
             ),

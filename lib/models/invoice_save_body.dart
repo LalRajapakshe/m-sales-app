@@ -97,6 +97,11 @@ class Item {
   double? grossAmount;
   double? netAmount;
   bool? isSync;
+  String? batchNo;
+  String? isFresh;
+  String? isExpired;
+  String? isDamaged;
+  String? returnReason;
 
   Item(
       {this.headerId,
@@ -110,7 +115,12 @@ class Item {
       this.vatAmount,
       this.grossAmount,
       this.netAmount,
-      this.isSync});
+      this.isSync,
+      this.batchNo,
+      this.isFresh,
+      this.isExpired,
+      this.isDamaged,
+      this.returnReason});
 
   Item.fromJson(Map<String, dynamic> json) {
     headerId = json['headerId'];
@@ -125,6 +135,11 @@ class Item {
     grossAmount = json['grossAmount'];
     netAmount = json['netAmount'];
     isSync = json['isSync'];
+    batchNo = json['batchNo'];
+    isFresh = json['isFresh'];
+    isExpired = json['isExpired'];
+    isDamaged = json['isDamaged'];
+    returnReason = json['returnReason'];
   }
 
   Map<String, dynamic> toJson() {
@@ -140,6 +155,15 @@ class Item {
     data['grossAmount'] = grossAmount;
     data['netAmount'] = netAmount;
     data['isSync'] = isSync;
+    if (batchNo != null && batchNo!.isNotEmpty) {
+      data['batchNo'] = batchNo;
+    }
+    if (returnReason != null && returnReason!.isNotEmpty) {
+      data['isFresh'] = isFresh;
+      data['isExpired'] = isExpired;
+      data['isDamaged'] = isDamaged;
+      data['returnReason'] = returnReason;
+    }
     return data;
   }
 }

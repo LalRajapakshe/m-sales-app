@@ -104,6 +104,7 @@ class LineItems {
   String? isFresh;
   String? isExpired;
   String? isDamaged;
+  String? returnReason;
 
   LineItems(
       {this.id,
@@ -121,7 +122,8 @@ class LineItems {
       this.handsOnQty,
       this.isFresh,
       this.isExpired,
-      this.isDamaged});
+      this.isDamaged,
+      this.returnReason});
 
   LineItems.fromJson(Map<String, dynamic> json) {
     id = json['id'];
@@ -145,6 +147,7 @@ class LineItems {
     isFresh = json['isFresh'];
     isExpired = json['isExpired'];
     isDamaged = json['isDamaged'];
+    returnReason = json['returnReason'];
   }
 
   Map<String, dynamic> toJson() {
