@@ -19,6 +19,7 @@ class Reciept {
   double? chequeAmount;
   double? selectedAmount;
   int? chtAccAccNo;
+  String? tripCode;
 
   Reciept(
       {this.id,
@@ -40,7 +41,8 @@ class Reciept {
       this.chequeNo,
       this.chequeAmount,
       this.selectedAmount,
-      this.chtAccAccNo});
+      this.chtAccAccNo,
+      this.tripCode});
 
   Reciept.fromJson(Map<String, dynamic> json) {
     id = json['id'];
@@ -63,6 +65,7 @@ class Reciept {
     chequeAmount = json['chequeAmount'];
     selectedAmount = json['selectedAmount'];
     chtAccAccNo = int.tryParse(json['chtAccAccNo'].toString());
+    tripCode = json['tripCode'];
   }
 
   Map<String, dynamic> toJson() {
@@ -87,6 +90,7 @@ class Reciept {
     data['chequeAmount'] = chequeAmount;
     data['selectedAmount'] = selectedAmount;
     data['chtAccAccNo'] = chtAccAccNo;
+    data['tripCode'] = tripCode;
     return data;
   }
 }

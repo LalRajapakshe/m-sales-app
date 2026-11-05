@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import 'package:m_sales/helper/app_helper.dart';
 import 'package:m_sales/helper/db_helper.dart';
 import 'package:m_sales/helper/local_db.dart';
-import 'package:m_sales/models/bank.dart';
 import 'package:m_sales/models/cheque.dart';
 import 'package:m_sales/models/customer.dart';
 import 'package:m_sales/models/invoice.dart';
@@ -42,15 +42,8 @@ class _ReceiptPageState extends State<ReceiptPage> {
   double creditComment = 0.00;
   double invoiceBalanceTotal = 0.00;
   double previousCashAmount = 0.00;
-  bool isBankError = false;
-  bool isBranchError = false;
-  bool isVisibleBranchList = false;
-  String? selectedBank;
-  String selectedBankCode = '';
-  String selectedBranchCode = '';
-  List<Bank> bankAllList = [];
-  List<BankAndCode> bankFilteredList = [];
-  List<Bank> bankBarnchNameList = [];
+  String bankBranchLookupError = '';
+  bool _isCheckingBankBranch = false;
   String selectedDate = '';
   List<Invoice> invoiceListFromDB = [];
   String? userId = '';
@@ -79,17 +72,6 @@ class _ReceiptPageState extends State<ReceiptPage> {
   getData() async {
     userId = await Settings.getUserID();
     getInvDetails(userId!, widget.customer.chtAccAccNo.toString());
-    bankAllList = await DatabaseHelper.instance.getBanksByUserId(userId!);
-    List<String> bankCodeList = [];
-
-    for (var bank in bankAllList) {
-      if (!bankCodeList.contains(bank.bankNo)) {
-        bankFilteredList.add(BankAndCode(
-            bankName: bank.branchName!.split('~').first,
-            bankCode: bank.bankNo));
-        bankCodeList.add(bank.bankNo!);
-      }
-    }
     setState(() {
       isLoading = false;
     });
@@ -524,17 +506,12 @@ class _ReceiptPageState extends State<ReceiptPage> {
                   chqList = [];
                   chqAccNoController.text = "";
                   chequeAmountController.text = "";
-                  isVisibleBranchList = false;
                   menuBankController.text = '';
                   menuBranchController.text = '';
-                  selectedBank = null;
-                  selectedBankCode = '';
-                  selectedBranchCode = '';
+                  bankBranchLookupError = '';
                   selectedDate = "";
                   chequeNumberController.text = "";
                   chequeDateController.text = "";
-                  isBankError = false;
-                  isBranchError = false;
                 });
                 Navigator.of(context).pop();
               },
@@ -550,113 +527,69 @@ class _ReceiptPageState extends State<ReceiptPage> {
     showDialog(
       context: context,
       builder: (BuildContext context) {
-        return AlertDialog(
+        return StatefulBuilder(builder: (context, setPop) {
+          return AlertDialog(
           title: const Text("Enter Cheque Details"),
-          content: StatefulBuilder(builder: (context, setPop) {
-            return Form(
+          content: SingleChildScrollView(
+            child: Form(
               key: _formKey,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  DropdownButtonHideUnderline(
-                    child: DropdownMenu<BankAndCode>(
-                      controller: menuBankController,
-                      menuHeight: MediaQuery.of(context).size.height / 2,
-                      width: MediaQuery.of(context).size.width - 100,
-                      hintText: "Search Bank",
-                      requestFocusOnTap: true,
-                      enableFilter: true,
-                      menuStyle: MenuStyle(
-                        backgroundColor: MaterialStateProperty.all<Color>(
-                            Colors.orange.shade100),
-                      ),
-                      label: const Text('Select Bank'),
-                      onSelected: (BankAndCode? bank) {
+                  TextFormField(
+                    controller: menuBankController,
+                    keyboardType: TextInputType.number,
+                    maxLength: 4,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                    ],
+                    decoration: const InputDecoration(
+                      labelText: 'Bank Code',
+                      hintText: '4 digits',
+                    ),
+                    validator: (value) {
+                      if (value == null || !RegExp(r'^\d{4}$').hasMatch(value)) {
+                        return 'Bank code must be exactly 4 digits';
+                      }
+                      return null;
+                    },
+                    onChanged: (_) {
+                      if (bankBranchLookupError.isNotEmpty) {
                         setPop(() {
-                          bankBarnchNameList = bankAllList.where((bnk) {
-                            return bnk.bankNo == bank!.bankCode;
-                          }).toList();
-                          selectedBankCode = bank?.bankCode ?? '';
-                          menuBranchController.text = '';
-                          isVisibleBranchList = true;
-                          isBankError = false;
+                          bankBranchLookupError = '';
                         });
-                      },
-                      dropdownMenuEntries: bankFilteredList.isEmpty
-                          ? []
-                          : bankFilteredList
-                              .map<DropdownMenuEntry<BankAndCode>>(
-                                  (BankAndCode bank) {
-                              return DropdownMenuEntry<BankAndCode>(
-                                value: bank,
-                                label: '${bank.bankName!} - ${bank.bankCode}',
-                              );
-                            }).toList(),
-                      searchCallback: (entries, query) {
-                        if (query.isEmpty) {
-                          return null;
-                        }
-                        final int index = entries.indexWhere(
-                            (DropdownMenuEntry<BankAndCode> entry) =>
-                                entry.label == query);
-
-                        return index != -1 ? index : null;
-                      },
-                    ),
+                      }
+                    },
                   ),
-                  if (isBankError)
-                    const Text(
-                      'Bank required',
-                      style: TextStyle(color: Colors.red),
+                  TextFormField(
+                    controller: menuBranchController,
+                    keyboardType: TextInputType.number,
+                    maxLength: 3,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                    ],
+                    decoration: const InputDecoration(
+                      labelText: 'Branch Code',
+                      hintText: '3 digits',
                     ),
-                  if (isVisibleBranchList)
-                    const SizedBox(
-                      height: 30,
-                    ),
-                  if (isVisibleBranchList)
-                    DropdownButtonHideUnderline(
-                      child: DropdownMenu<Bank>(
-                        controller: menuBranchController,
-                        menuHeight: MediaQuery.of(context).size.height / 2,
-                        width: MediaQuery.of(context).size.width - 100,
-                        hintText: "Search Branch",
-                        requestFocusOnTap: true,
-                        enableFilter: true,
-                        menuStyle: MenuStyle(
-                          backgroundColor: MaterialStateProperty.all<Color>(
-                              Colors.orange.shade100),
-                        ),
-                        label: const Text('Select Branch'),
-                        onSelected: (Bank? bank) {
-                          setPop(() {
-                            selectedBranchCode = bank?.branchNo ?? '';
-                            isBranchError = false;
-                          });
-                        },
-                        dropdownMenuEntries: bankBarnchNameList
-                            .map<DropdownMenuEntry<Bank>>((Bank bank) {
-                          return DropdownMenuEntry<Bank>(
-                            value: bank,
-                            label:
-                                '${bank.branchName?.split('~').last ?? ''} - ${bank.branchNo}',
-                          );
-                        }).toList(),
-                        searchCallback: (entries, query) {
-                          if (query.isEmpty) {
-                            return null;
-                          }
-                          final int index = entries.indexWhere(
-                              (DropdownMenuEntry<Bank> entry) =>
-                                  entry.label == query);
-
-                          return index != -1 ? index : null;
-                        },
-                      ),
-                    ),
-                  if (isBranchError && isVisibleBranchList)
-                    const Text(
-                      'Branch required',
-                      style: TextStyle(color: Colors.red),
+                    validator: (value) {
+                      if (value == null || !RegExp(r'^\d{3}$').hasMatch(value)) {
+                        return 'Branch code must be exactly 3 digits';
+                      }
+                      return null;
+                    },
+                    onChanged: (_) {
+                      if (bankBranchLookupError.isNotEmpty) {
+                        setPop(() {
+                          bankBranchLookupError = '';
+                        });
+                      }
+                    },
+                  ),
+                  if (bankBranchLookupError.isNotEmpty)
+                    Text(
+                      bankBranchLookupError,
+                      style: const TextStyle(color: Colors.red),
                     ),
                   TextFormField(
                     validator: (v) {
@@ -719,17 +652,18 @@ class _ReceiptPageState extends State<ReceiptPage> {
                   ),
                 ],
               ),
-            );
-          }),
+            ),
+          ),
           actions: <Widget>[
             TextButton(
               onPressed: () {
-                onClickOk();
+                onClickOk(setPop);
               },
               child: const Text('OK'),
             ),
           ],
         );
+        });
       },
     );
   }
@@ -846,40 +780,57 @@ class _ReceiptPageState extends State<ReceiptPage> {
     }
   }
 
-  onClickOk() {
-    if (_formKey.currentState!.validate() &&
-        selectedBankCode != '' &&
-        selectedBranchCode != '') {
-      creditComment = creditComment -
-          (double.tryParse(amountController.text.trim()) ?? 0.00);
-      amountController.text = '';
-      chqList.add(Cheque(
-          bankNo: selectedBankCode,
-          chequeAmount: double.tryParse(chequeAmountController.text.trim()),
-          chequeNo: chequeNumberController.text.toString(),
-          branchNo: selectedBranchCode,
-          date: selectedDate,
-          accountNo: chqAccNoController.text.toString(),
-          userId: userId));
-
-      setState(() {
-        creditComment = creditComment +
-            double.tryParse(chequeAmountController.text.trim())!;
-        invoiceBalanceTotal = (outstanding - creditComment).abs();
-        chqAccNoController.text = "";
-        chequeAmountController.text = "";
-        isVisibleBranchList = false;
-        menuBankController.text = '';
-        menuBranchController.text = '';
-        selectedBank = null;
-        selectedBankCode = '';
-        selectedBranchCode = '';
-        selectedDate = "";
-        chequeNumberController.text = "";
-        chequeDateController.text = "";
-        isBankError = false;
-        isBranchError = false;
+  Future<void> onClickOk(void Function(void Function()) setPop) async {
+    if (_isCheckingBankBranch || !_formKey.currentState!.validate()) {
+      return;
+    }
+    final String bankCode = menuBankController.text.trim();
+    final String branchCode = menuBranchController.text.trim();
+    _isCheckingBankBranch = true;
+    late final bool found;
+    try {
+      found = await DatabaseHelper.instance.bankBranchExists(
+        userId: userId ?? '',
+        bankNo: bankCode,
+        branchNo: branchCode,
+      );
+    } finally {
+      _isCheckingBankBranch = false;
+    }
+    if (!mounted) {
+      return;
+    }
+    if (!found) {
+      setPop(() {
+        bankBranchLookupError = 'Bank and branch not found';
       });
+      return;
+    }
+    creditComment = creditComment -
+        (double.tryParse(amountController.text.trim()) ?? 0.00);
+    amountController.text = '';
+    chqList.add(Cheque(
+        bankNo: bankCode,
+        chequeAmount: double.tryParse(chequeAmountController.text.trim()),
+        chequeNo: chequeNumberController.text.toString(),
+        branchNo: branchCode,
+        date: selectedDate,
+        accountNo: chqAccNoController.text.toString(),
+        userId: userId));
+
+    setState(() {
+      creditComment = creditComment +
+          double.tryParse(chequeAmountController.text.trim())!;
+      invoiceBalanceTotal = (outstanding - creditComment).abs();
+      chqAccNoController.text = "";
+      chequeAmountController.text = "";
+      menuBankController.text = '';
+      menuBranchController.text = '';
+      bankBranchLookupError = '';
+      selectedDate = "";
+      chequeNumberController.text = "";
+      chequeDateController.text = "";
+    });
 
       Get.snackbar(
         'Success',
@@ -887,8 +838,7 @@ class _ReceiptPageState extends State<ReceiptPage> {
         backgroundColor: const Color.fromARGB(255, 50, 118, 52),
         colorText: Colors.white,
       );
-      Navigator.of(context).pop();
-    }
+    Navigator.of(context).pop();
   }
 
   void _showCreditDialog() {

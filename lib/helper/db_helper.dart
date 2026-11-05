@@ -200,13 +200,20 @@ class DatabaseHelper {
     // Open the database and create the table if it doesn't exist
     final Database db = await openDatabase(
       path,
-      version: 1,
+      version: 2,
       onCreate: _onCreate,
+      onUpgrade: _onUpgrade,
     );
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_banks_user_bank ON $banksTable ($colUserId, $colBankNo)',
     );
     return db;
+  }
+
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      await db.execute('ALTER TABLE $recieptTable ADD COLUMN tripCode TEXT');
+    }
   }
 
   // Create the user table
@@ -357,7 +364,8 @@ class DatabaseHelper {
         $colBranchCode TEXT,
         $colCashAmount DOUBLE,
         $colCreditAmount DOUBLE,
-        $colSelectedAmount DOUBLE
+        $colSelectedAmount DOUBLE,
+        tripCode TEXT
             )
     ''');
 
@@ -956,12 +964,22 @@ class DatabaseHelper {
     return invoice;
   }
 
+  String _limitTripCode(String? value) {
+    final String code = (value ?? '').trim();
+    if (code.length <= 25) {
+      return code;
+    }
+    return code.substring(0, 25);
+  }
+
   Future<void> _insertReceiptRows(
     DatabaseExecutor db,
     List<Reciept> recieptList,
     String fallbackPriceType,
     DocDetails docDetails,
   ) async {
+    final String tripCode =
+        _limitTripCode(await Settings.getGinStuHdrFgnRefCode());
     for (final Reciept reciept in recieptList) {
       final String mode = (reciept.payMode ?? fallbackPriceType).trim();
       final bool isCheque = mode == 'Cheque';
@@ -993,6 +1011,7 @@ class DatabaseHelper {
           creditAmount: reciept.creditAmount,
           selectedAmount: reciept.selectedAmount,
           payMode: reciept.payMode,
+          tripCode: tripCode,
         ).toJson(),
       );
       if (isCheque) {
@@ -1527,6 +1546,25 @@ class DatabaseHelper {
         .map((Map<String, Object?> row) =>
             Bank.fromJson(Map<String, dynamic>.from(row)))
         .toList();
+  }
+
+  Future<bool> bankBranchExists({
+    required String userId,
+    required String bankNo,
+    required String branchNo,
+  }) async {
+    if (userId.isEmpty || bankNo.isEmpty || branchNo.isEmpty) {
+      return false;
+    }
+    final db = await database;
+    final List<Map<String, Object?>> rows = await db.query(
+      banksTable,
+      columns: [colId],
+      where: '$colUserId = ? AND $colBankNo = ? AND $colBranchNo = ?',
+      whereArgs: [userId, bankNo, branchNo],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
   }
 
   Future<int?> insertDoc(DocDetails docDetails) async {

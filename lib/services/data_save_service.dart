@@ -337,6 +337,8 @@ class SaveDataService {
   } */
  Future<List<RecieptSaveBody>> getAllReceipts() async {
   String? userId = await Settings.getUserID();
+  final String currentTrip =
+      _limitTripCode(await Settings.getGinStuHdrFgnRefCode());
 
   List<Reciept> list =
       await DatabaseHelper.instance.getAllReciepts();
@@ -371,6 +373,7 @@ class SaveDataService {
         amount: element.selectedAmount,
         balanceAmount: balanceAmount,
         isSync: true,
+        tripCode: _receiptTripCode(element.tripCode, currentTrip),
       ),
     );
   }
@@ -380,6 +383,8 @@ class SaveDataService {
 
   getSettlementList() async {
     String? userId = await Settings.getUserID();
+    final String currentTrip =
+        _limitTripCode(await Settings.getGinStuHdrFgnRefCode());
     List<Reciept> list = await DatabaseHelper.instance.getAllReciepts();
     List<SettlementSaveBody> settlementList = [];
     for (var element in list) {
@@ -390,9 +395,26 @@ class SaveDataService {
           invoiceNo: element.invoiceId,
           receiptNo: element.recieptId,
           docDate: element.dateTime,
-          settleAmount: settleAmount!));
+          settleAmount: settleAmount!,
+          tripCode: _receiptTripCode(element.tripCode, currentTrip)));
     }
     return settlementList;
+  }
+
+  String _limitTripCode(String? value) {
+    final String code = (value ?? '').trim();
+    if (code.length <= 25) {
+      return code;
+    }
+    return code.substring(0, 25);
+  }
+
+  String _receiptTripCode(String? storedTrip, String currentTrip) {
+    final String stored = _limitTripCode(storedTrip);
+    if (stored.isNotEmpty) {
+      return stored;
+    }
+    return currentTrip;
   }
 
   //support functions

@@ -1,13 +1,11 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import 'package:m_sales/Widgets/custome-components/custome_text_field.dart';
 import 'package:m_sales/helper/app_helper.dart';
 import 'package:m_sales/helper/db_helper.dart';
 import 'package:m_sales/helper/local_db.dart';
-import 'package:m_sales/models/bank.dart';
 import 'package:m_sales/models/cheque.dart';
 import 'package:m_sales/models/customer.dart';
 import 'package:m_sales/models/gin_response.dart';
@@ -55,15 +53,8 @@ class _PaymentPageState extends State<PaymentPage> {
   double tax = 0.00;
   double qty = 0.00;
   String priceType = 'Cash';
-  String? selectedBank;
-  String selectedBankCode = '';
-  String selectedBranchCode = '';
-  List<BankAndCode> bankFilteredList = [];
-  List<Bank> bankBarnchNameList = [];
-  Timer? _branchSearchTimer;
-  int _branchSearchToken = 0;
-  bool _suppressBranchSearch = false;
-  bool _branchSearchSettled = false;
+  String bankBranchLookupError = '';
+  bool _isCheckingBankBranch = false;
   String selectedDate = '';
   DateTime date = DateTime.now();
   List<Cheque> chequeList = [];
@@ -72,9 +63,6 @@ class _PaymentPageState extends State<PaymentPage> {
   double tempBalCashController = 0.00;
   double tempBalCreditController = 0.00;
   final _formKey = GlobalKey<FormState>();
-  bool isBankError = false;
-  bool isBranchError = false;
-  bool isVisibleBranchList = false;
 
   Invoice? finalInvoiceToPrint;
   List<Reciept> finalRecieptListToPrint = [];
@@ -93,12 +81,6 @@ class _PaymentPageState extends State<PaymentPage> {
     super.initState();
 
     getData();
-  }
-
-  @override
-  void dispose() {
-    _branchSearchTimer?.cancel();
-    super.dispose();
   }
 
   void _loadCartLines() {
@@ -123,8 +105,6 @@ class _PaymentPageState extends State<PaymentPage> {
     grossTotal = Provider.of<CartService>(context, listen: false).grossTotal;
     tax = Provider.of<CartService>(context, listen: false).tax;
     userId = await Settings.getUserID();
-    bankFilteredList =
-        await DatabaseHelper.instance.getDistinctBanksByUserId(userId!);
     settingType = await DatabaseHelper.instance.getSettingType();
     priceType = Provider.of<CartService>(context, listen: false).getPriceType;
     if (priceType == 'Credit') {
@@ -135,63 +115,6 @@ class _PaymentPageState extends State<PaymentPage> {
     qty = 0;
     getTotalQty();
     setState(() {});
-  }
-
-  String _branchLabel(Bank bank) {
-    final String name = bank.branchName?.split('~').last.trim() ?? '';
-    final String code = bank.branchNo ?? '';
-    if (name.isEmpty) {
-      return code;
-    }
-    if (code.isEmpty) {
-      return name;
-    }
-    return '$name - $code';
-  }
-
-  void _clearBranchSearch() {
-    _branchSearchTimer?.cancel();
-    _branchSearchToken++;
-    bankBarnchNameList = [];
-    menuBranchController.text = '';
-    selectedBranchCode = '';
-    _branchSearchSettled = false;
-  }
-
-  void _scheduleBranchSearch(
-    String value,
-    BuildContext dialogContext,
-    void Function(void Function()) setPopUpState,
-  ) {
-    _branchSearchTimer?.cancel();
-    final String query = value.trim();
-    final int token = ++_branchSearchToken;
-    if (dialogContext.mounted) {
-      setPopUpState(() {
-        bankBarnchNameList = [];
-        _branchSearchSettled = false;
-      });
-    }
-    if ((userId ?? '').isEmpty ||
-        selectedBankCode.isEmpty ||
-        query.length < 2) {
-      return;
-    }
-    _branchSearchTimer = Timer(const Duration(milliseconds: 300), () async {
-      final List<Bank> matches =
-          await DatabaseHelper.instance.searchBranchesByName(
-        userId: userId!,
-        bankNo: selectedBankCode,
-        branchQuery: query,
-      );
-      if (!mounted || !dialogContext.mounted || token != _branchSearchToken) {
-        return;
-      }
-      setPopUpState(() {
-        bankBarnchNameList = matches;
-        _branchSearchSettled = true;
-      });
-    });
   }
 
   getTotalQty() {
@@ -771,46 +694,63 @@ class _PaymentPageState extends State<PaymentPage> {
     );
   }
 
-  onClickOk() {
-    if (_formKey.currentState!.validate() &&
-        selectedBankCode != '' &&
-        selectedBranchCode != '') {
-      chequeList.add(Cheque(
-          bankNo: selectedBankCode,
-          chequeAmount: double.tryParse(chqAmountController.text.trim()),
-          chequeNo: chqNoController.text.toString(),
-          branchNo: selectedBranchCode,
-          date: selectedDate,
-          accountNo: chqAccNoController.text.toString(),
-          userId: userId));
-
-      setState(() {
-        chequePaid = chequePaid +
-            (double.tryParse(chqAmountController.text.trim()) ?? 0.00);
-        balance = chequePaid + cashBalance - netTotal;
-
-        chqAccNoController.text = "";
-        chqAmountController.text = "";
-        isVisibleBranchList = false;
-        menuBankController.text = '';
-        _clearBranchSearch();
-        selectedBank = null;
-        selectedBankCode = '';
-        selectedDate = "";
-        chqNoController.text = "";
-        dateController.text = "";
-        isBankError = false;
-        isBranchError = false;
-      });
-
-      Get.snackbar(
-        'Success',
-        'Cheque Added',
-        backgroundColor: const Color.fromARGB(255, 50, 118, 52),
-        colorText: Colors.white,
-      );
-      Navigator.of(context).pop();
+  Future<void> onClickOk(void Function(void Function()) setPopUpState) async {
+    if (_isCheckingBankBranch || !_formKey.currentState!.validate()) {
+      return;
     }
+    final String bankCode = menuBankController.text.trim();
+    final String branchCode = menuBranchController.text.trim();
+    _isCheckingBankBranch = true;
+    late final bool found;
+    try {
+      found = await DatabaseHelper.instance.bankBranchExists(
+        userId: userId ?? '',
+        bankNo: bankCode,
+        branchNo: branchCode,
+      );
+    } finally {
+      _isCheckingBankBranch = false;
+    }
+    if (!mounted) {
+      return;
+    }
+    if (!found) {
+      setPopUpState(() {
+        bankBranchLookupError = 'Bank and branch not found';
+      });
+      return;
+    }
+    chequeList.add(Cheque(
+        bankNo: bankCode,
+        chequeAmount: double.tryParse(chqAmountController.text.trim()),
+        chequeNo: chqNoController.text.toString(),
+        branchNo: branchCode,
+        date: selectedDate,
+        accountNo: chqAccNoController.text.toString(),
+        userId: userId));
+
+    setState(() {
+      chequePaid = chequePaid +
+          (double.tryParse(chqAmountController.text.trim()) ?? 0.00);
+      balance = chequePaid + cashBalance - netTotal;
+
+      chqAccNoController.text = "";
+      chqAmountController.text = "";
+      menuBankController.text = '';
+      menuBranchController.text = '';
+      bankBranchLookupError = '';
+      selectedDate = "";
+      chqNoController.text = "";
+      dateController.text = "";
+    });
+
+    Get.snackbar(
+      'Success',
+      'Cheque Added',
+      backgroundColor: const Color.fromARGB(255, 50, 118, 52),
+      colorText: Colors.white,
+    );
+    Navigator.of(context).pop();
   }
 
   onClickDeleteCheque(int index) {
@@ -827,13 +767,9 @@ class _PaymentPageState extends State<PaymentPage> {
     selectedDate = "";
     chqNoController.text = "";
     dateController.text = "";
-    isVisibleBranchList = false;
     menuBankController.text = '';
-    _clearBranchSearch();
-    selectedBank = null;
-    selectedBankCode = '';
-    isBankError = false;
-    isBranchError = false;
+    menuBranchController.text = '';
+    bankBranchLookupError = '';
   }
 
   amountValidator(String controller, errorItem) {
@@ -857,124 +793,62 @@ class _PaymentPageState extends State<PaymentPage> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    DropdownButtonHideUnderline(
-                      child: DropdownMenu<BankAndCode>(
-                        controller: menuBankController,
-                        menuHeight: MediaQuery.of(context).size.height / 2,
-                        width: MediaQuery.of(context).size.width - 100,
-                        hintText: "Search Bank",
-                        requestFocusOnTap: true,
-                        enableFilter: true,
-                        menuStyle: MenuStyle(
-                          backgroundColor: MaterialStateProperty.all<Color>(
-                              Colors.orange.shade100),
-                        ),
-                        label: const Text('Select Bank'),
-                        onSelected: (BankAndCode? bank) {
+                    TextFormField(
+                      controller: menuBankController,
+                      keyboardType: TextInputType.number,
+                      maxLength: 4,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                      ],
+                      decoration: const InputDecoration(
+                        labelText: 'Bank Code',
+                        hintText: '4 digits',
+                      ),
+                      validator: (value) {
+                        if (value == null ||
+                            !RegExp(r'^\d{4}$').hasMatch(value)) {
+                          return 'Bank code must be exactly 4 digits';
+                        }
+                        return null;
+                      },
+                      onChanged: (_) {
+                        if (bankBranchLookupError.isNotEmpty) {
                           setPopUpState(() {
-                            _clearBranchSearch();
-                            selectedBankCode = bank?.bankCode ?? '';
-                            isVisibleBranchList = selectedBankCode.isNotEmpty;
-                            isBankError = false;
+                            bankBranchLookupError = '';
                           });
-                        },
-                        dropdownMenuEntries: bankFilteredList.isEmpty
-                            ? []
-                            : bankFilteredList
-                                .map<DropdownMenuEntry<BankAndCode>>(
-                                    (BankAndCode bank) {
-                                return DropdownMenuEntry<BankAndCode>(
-                                  value: bank,
-                                  label: '${bank.bankName!} - ${bank.bankCode}',
-                                );
-                              }).toList(),
-                        searchCallback: (entries, query) {
-                          if (query.isEmpty) {
-                            return null;
-                          }
-                          final int index = entries.indexWhere(
-                              (DropdownMenuEntry<BankAndCode> entry) =>
-                                  entry.label == query);
-
-                          return index != -1 ? index : null;
-                        },
-                      ),
+                        }
+                      },
                     ),
-                    if (isBankError)
-                      const Text(
-                        'Bank required',
-                        style: TextStyle(color: Colors.red),
+                    TextFormField(
+                      controller: menuBranchController,
+                      keyboardType: TextInputType.number,
+                      maxLength: 3,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                      ],
+                      decoration: const InputDecoration(
+                        labelText: 'Branch Code',
+                        hintText: '3 digits',
                       ),
-                    if (isVisibleBranchList)
-                      const SizedBox(
-                        height: 16,
-                      ),
-                    if (isVisibleBranchList)
-                      TextField(
-                        controller: menuBranchController,
-                        decoration: const InputDecoration(
-                          labelText: 'Branch name',
-                          hintText: 'Type branch name',
-                        ),
-                        onChanged: (String value) {
-                          if (_suppressBranchSearch) {
-                            return;
-                          }
-                          selectedBranchCode = '';
-                          _scheduleBranchSearch(
-                            value,
-                            context,
-                            setPopUpState,
-                          );
-                        },
-                      ),
-                    if (isVisibleBranchList &&
-                        menuBranchController.text.trim().isNotEmpty &&
-                        menuBranchController.text.trim().length < 2)
-                      const Padding(
-                        padding: EdgeInsets.only(top: 6),
-                        child: Text('Type at least 2 letters'),
-                      ),
-                    if (isVisibleBranchList &&
-                        _branchSearchSettled &&
-                        selectedBranchCode.isEmpty &&
-                        bankBarnchNameList.isEmpty &&
-                        menuBranchController.text.trim().length >= 2)
-                      const Padding(
-                        padding: EdgeInsets.only(top: 6),
-                        child: Text('No matching branch'),
-                      ),
-                    if (isVisibleBranchList && bankBarnchNameList.isNotEmpty)
-                      SizedBox(
-                        height: 180,
-                        child: ListView.builder(
-                          itemCount: bankBarnchNameList.length,
-                          itemBuilder: (BuildContext context, int index) {
-                            final Bank branch = bankBarnchNameList[index];
-                            final String label = _branchLabel(branch);
-                            return ListTile(
-                              dense: true,
-                              title: Text(label),
-                              onTap: () {
-                                _branchSearchTimer?.cancel();
-                                _branchSearchToken++;
-                                _suppressBranchSearch = true;
-                                menuBranchController.text = label;
-                                _suppressBranchSearch = false;
-                                setPopUpState(() {
-                                  selectedBranchCode = branch.branchNo ?? '';
-                                  bankBarnchNameList = [];
-                                  isBranchError = false;
-                                });
-                              },
-                            );
-                          },
-                        ),
-                      ),
-                    if (isBranchError && isVisibleBranchList)
-                      const Text(
-                        'Branch required',
-                        style: TextStyle(color: Colors.red),
+                      validator: (value) {
+                        if (value == null ||
+                            !RegExp(r'^\d{3}$').hasMatch(value)) {
+                          return 'Branch code must be exactly 3 digits';
+                        }
+                        return null;
+                      },
+                      onChanged: (_) {
+                        if (bankBranchLookupError.isNotEmpty) {
+                          setPopUpState(() {
+                            bankBranchLookupError = '';
+                          });
+                        }
+                      },
+                    ),
+                    if (bankBranchLookupError.isNotEmpty)
+                      Text(
+                        bankBranchLookupError,
+                        style: const TextStyle(color: Colors.red),
                       ),
                     TextFormField(
                       validator: (value) {
@@ -1063,17 +937,7 @@ class _PaymentPageState extends State<PaymentPage> {
               ),
               TextButton(
                 onPressed: () {
-                  if (selectedBankCode == '') {
-                    setPopUpState(() {
-                      isBankError = true;
-                    });
-                  }
-                  if (selectedBranchCode == '') {
-                    setPopUpState(() {
-                      isBranchError = true;
-                    });
-                  }
-                  onClickOk();
+                  onClickOk(setPopUpState);
                 },
                 child: const Text(
                   "Ok",

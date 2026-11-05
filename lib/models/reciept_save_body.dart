@@ -15,6 +15,7 @@ class RecieptSaveBody {
   String? chequeDate;
   String? accountNo;
   bool? isSync;
+  String? tripCode;
 
   RecieptSaveBody(
       {this.receiptId,
@@ -32,7 +33,8 @@ class RecieptSaveBody {
       this.chequeNo,
       this.chequeDate,
       this.accountNo,
-      this.isSync});
+      this.isSync,
+      this.tripCode});
 
   RecieptSaveBody.fromJson(Map<String, dynamic> json) {
     receiptId = json['receiptId'];
@@ -51,6 +53,7 @@ class RecieptSaveBody {
     chequeDate = json['chequeDate'];
     accountNo = json['accountNo'];
     isSync = json['isSync'];
+    tripCode = json['tripCode'];
   }
 
   Map<String, dynamic> toJson() {
@@ -71,6 +74,7 @@ class RecieptSaveBody {
     data['chequeDate'] = chequeDate;
     data['accountNo'] = accountNo;
     data['isSync'] = isSync;
+    data['tripCode'] = tripCode;
     return data;
   }
 }
