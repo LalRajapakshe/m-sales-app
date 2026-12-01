@@ -113,7 +113,7 @@ ginResponses = uniqueGinResponses.values.toList();
   }
 
   if (ginResponses.isEmpty) {
-    buttonText = 'Log out';
+    buttonText = 'Log In';
 
     Get.snackbar(
       'Error',

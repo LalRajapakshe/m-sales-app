@@ -297,7 +297,7 @@ class _LoginPageState extends State<LoginPage> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: <Widget>[
                       Text(
-                        "Version 1.6.2",
+                        "Version 1.6.4",
                         style: TextStyle(color: Colors.grey),
                       )
                     ],
@@ -324,7 +324,7 @@ class _LoginPageState extends State<LoginPage> {
                     ),
                   ),
                   child: const Text(
-                    'Login',
+                    'Log In',
                     style: TextStyle(fontSize: 15.0, color: Colors.white),
                   ),
                   onPressed: () {

@@ -24,6 +24,11 @@ class PDFGenerator {
   static const fontSizeLarge = 30.0;
   static const fontSizeMedium = 24.0;
   static const fontSizeGeneral = 16.0;
+  // The receipt is composed on A4 and reduced to the printer's 720-dot width.
+  // An invoice is already four inches wide, so it needs approximately half
+  // those PDF font sizes to have the same physical size on paper.
+  static const invoiceFontSizeLarge = 15.0;
+  static const invoiceFontSizeGeneral = 8.0;
 
 /*
   Future<pw.Page> createInvoicePDF(
@@ -317,27 +322,68 @@ class PDFGenerator {
     return docDetails.repName ?? '';
   }
 
-  pw.Widget _amountCell(String text, {bool head = false}) {
-    return pw.Expanded(
-      child: pw.Align(
-        alignment: pw.Alignment.centerRight,
-        child: pw.Text(
-          text,
-          style: pw.TextStyle(
-            fontSize: fontSizeGeneral,
-            fontWeight: head ? pw.FontWeight.bold : pw.FontWeight.normal,
+  // The printer cuts off the far-right third. Keep RATE where it is, move QTY
+  // toward RATE, and place VALUE and the total amounts inside the printed area.
+  static const double _printedRightInset = 86;
+
+  pw.Widget _figureText(String text, {bool head = false}) {
+    return pw.Text(
+      text,
+      style: pw.TextStyle(
+        fontSize: invoiceFontSizeGeneral,
+        fontWeight: head ? pw.FontWeight.bold : pw.FontWeight.normal,
+      ),
+    );
+  }
+
+  pw.Widget _figureRow(String rate, String qty, String value,
+      {bool head = false}) {
+    return pw.Padding(
+      padding: const pw.EdgeInsets.only(right: _printedRightInset),
+      child: pw.Row(children: [
+        pw.SizedBox(
+          width: 92,
+          child: pw.Align(
+            alignment: pw.Alignment.centerRight,
+            child: _figureText(rate, head: head),
           ),
         ),
+        pw.SizedBox(
+          width: 58,
+          child: pw.Align(
+            alignment: pw.Alignment.centerRight,
+            child: _figureText(qty, head: head),
+          ),
+        ),
+        pw.Expanded(
+          child: pw.Align(
+            alignment: pw.Alignment.centerRight,
+            child: _figureText(value, head: head),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  pw.Widget _totalAmountRow(String label, String amount) {
+    return pw.Padding(
+      padding: const pw.EdgeInsets.only(right: _printedRightInset),
+      child: pw.Row(
+        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+        children: [
+          _figureText(label),
+          _figureText(amount),
+        ],
       ),
     );
   }
 
   /// Four-inch paper. The name uses the full width. Rate, quantity, and value
   /// are the next line, in three columns that fit that width.
-  List<pw.Widget> _invoiceItemLines(
-      Invoice invoice, SettingTypes settingType) {
+  List<pw.Widget> _invoiceItemLines(Invoice invoice, SettingTypes settingType) {
     final List<pw.Widget> lines = <pw.Widget>[];
-    for (final LineItemsSelected item in invoice.items ?? <LineItemsSelected>[]) {
+    for (final LineItemsSelected item
+        in invoice.items ?? <LineItemsSelected>[]) {
       if (item.item == null) {
         continue;
       }
@@ -345,16 +391,15 @@ class PDFGenerator {
       final double quantity = item.selectedQuantity ?? 0;
       lines.add(pw.Text(
         '${item.item!.ginStuAlise ?? ''} - ${item.item!.ginStuName ?? ''}',
-        style: const pw.TextStyle(fontSize: fontSizeGeneral),
+        style: const pw.TextStyle(fontSize: invoiceFontSizeGeneral),
       ));
-      lines.add(pw.SizedBox(height: 2));
-      lines.add(pw.Row(children: [
-        _amountCell(unitPrice.toStringAsFixed(2)),
-        _amountCell(
-            '${quantity.toStringAsFixed(1)} ${item.item!.ginStuUnitName ?? ''}'),
-        _amountCell((quantity * unitPrice).toStringAsFixed(2)),
-      ]));
-      lines.add(pw.SizedBox(height: 6));
+      lines.add(pw.SizedBox(height: 1));
+      lines.add(_figureRow(
+        unitPrice.toStringAsFixed(2),
+        '${quantity.toStringAsFixed(1)} ${item.item!.ginStuUnitName ?? ''}',
+        (quantity * unitPrice).toStringAsFixed(2),
+      ));
+      lines.add(pw.SizedBox(height: 4));
     }
     return lines;
   }
@@ -365,7 +410,18 @@ class PDFGenerator {
     var repName = await getRepName();
     SettingTypes settingType = await DatabaseHelper.instance.getSettingType();
     final int lineCount = invoice.items?.length ?? 0;
-    final double pageHeight = 760 + (lineCount * 46);
+    final int wrappedDescriptionLines =
+        (invoice.items ?? <LineItemsSelected>[]).fold<int>(0, (total, item) {
+      final int length =
+          '${item.item?.ginStuAlise ?? ''} - ${item.item?.ginStuName ?? ''}'
+              .length;
+      return total + (length > 55 ? ((length - 1) ~/ 55) : 0);
+    });
+    final double pageHeight = 370 +
+        (lineCount * 25) +
+        (wrappedDescriptionLines * 10) +
+        ((invoice.tax ?? 0) > 0 ? 10 : 0) +
+        (customer.infoCustomerCategory == 1 ? 10 : 0);
     return pw.Page(
       pageFormat: PdfPageFormat(
         4 * PdfPageFormat.inch,
@@ -379,130 +435,86 @@ class PDFGenerator {
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
           pw.Text(sharedPrefs.getString('company_name') ?? '',
-              style: const pw.TextStyle(fontSize: fontSizeLarge)),
+              style: pw.TextStyle(
+                  fontSize: invoiceFontSizeLarge,
+                  fontWeight: pw.FontWeight.bold)),
           pw.Text(sharedPrefs.getString('address') ?? '',
-              style: const pw.TextStyle(fontSize: fontSizeGeneral)),
+              style: const pw.TextStyle(fontSize: invoiceFontSizeGeneral)),
           pw.Text(sharedPrefs.getString('companyVatNo') ?? '',
-              style: const pw.TextStyle(fontSize: fontSizeGeneral)),
+              style: const pw.TextStyle(fontSize: invoiceFontSizeGeneral)),
           pw.Text(
               "Tel : ${sharedPrefs.getString('tel') ?? ''} / Hotline : ${sharedPrefs.getString('hotline') ?? ''}",
-              style: const pw.TextStyle(fontSize: fontSizeGeneral)),
+              style: const pw.TextStyle(fontSize: invoiceFontSizeGeneral)),
           pw.Text(
               "Email : ${sharedPrefs.getString('email') ?? ''} / Web : ${sharedPrefs.getString('web') ?? ''}",
-              style: const pw.TextStyle(fontSize: fontSizeGeneral)),
-          pw.SizedBox(height: 20),
+              style: const pw.TextStyle(fontSize: invoiceFontSizeGeneral)),
+          pw.SizedBox(height: 8),
           isCopy
               ? invoice.tax! > 0.00
                   ? pw.Text('Tax - ${sharedPrefs.getString('invttl2') ?? ''}',
                       style: pw.TextStyle(
-                          fontSize: fontSizeLarge,
+                          fontSize: invoiceFontSizeLarge,
                           fontWeight: pw.FontWeight.bold))
                   : pw.Text(sharedPrefs.getString('invttl2') ?? '',
                       style: pw.TextStyle(
-                          fontSize: fontSizeLarge,
+                          fontSize: invoiceFontSizeLarge,
                           fontWeight: pw.FontWeight.bold))
               : invoice.tax! > 0.00
                   ? pw.Text('Tax - ${sharedPrefs.getString('invttl1') ?? ''}',
                       style: pw.TextStyle(
-                          fontSize: fontSizeLarge,
+                          fontSize: invoiceFontSizeLarge,
                           fontWeight: pw.FontWeight.bold))
                   : pw.Text(sharedPrefs.getString('invttl1') ?? '',
                       style: pw.TextStyle(
-                          fontSize: fontSizeLarge,
+                          fontSize: invoiceFontSizeLarge,
                           fontWeight: pw.FontWeight.bold)),
-          pw.SizedBox(height: 20),
+          pw.SizedBox(height: 8),
           pw.Text("Mode of Payment : ${invoice.payMode}",
-              style: const pw.TextStyle(fontSize: fontSizeGeneral)),
+              style: const pw.TextStyle(fontSize: invoiceFontSizeGeneral)),
           pw.Text("Invoice No : ${invoice.invoiceId}",
-              style: const pw.TextStyle(fontSize: fontSizeGeneral)),
+              style: const pw.TextStyle(fontSize: invoiceFontSizeGeneral)),
           pw.Text("Date : ${invoice.dateTime}",
-              style: const pw.TextStyle(fontSize: fontSizeGeneral)),
+              style: const pw.TextStyle(fontSize: invoiceFontSizeGeneral)),
           pw.Text("Trip No : $ginNo",
-              style: const pw.TextStyle(fontSize: fontSizeGeneral)),
+              style: const pw.TextStyle(fontSize: invoiceFontSizeGeneral)),
           pw.Text("Customer : ${customer.chtAccAlias} - ${customer.chtAccName}",
-              style: const pw.TextStyle(fontSize: fontSizeGeneral)),
+              style: const pw.TextStyle(fontSize: invoiceFontSizeGeneral)),
           pw.Text("Address : ${customer.chtAccAddress}",
-              style: const pw.TextStyle(fontSize: fontSizeGeneral)),
+              style: const pw.TextStyle(fontSize: invoiceFontSizeGeneral)),
           if (customer.infoCustomerCategory == 1)
             pw.Text("Vat No : ${customer.chtAccWithCustVat}",
-                style: const pw.TextStyle(fontSize: fontSizeGeneral)),
-          pw.SizedBox(height: 15),
-          pw.Text(
-              "----------------------------------------",
-              style: const pw.TextStyle(fontSize: fontSizeGeneral)),
-          pw.SizedBox(height: 4),
-          pw.Text(
-              'ITEM DESCRIPTION | RATE | QTY | VALUE',
-              style: const pw.TextStyle(fontSize: 12)),
-          pw.Text(
-              "----------------------------------------",
-              style: const pw.TextStyle(fontSize: fontSizeGeneral)),
+                style: const pw.TextStyle(fontSize: invoiceFontSizeGeneral)),
           pw.SizedBox(height: 6),
+          pw.Divider(thickness: 0.5),
+          pw.SizedBox(height: 2),
+          pw.Text('ITEM DESCRIPTION',
+              style: pw.TextStyle(
+                  fontSize: invoiceFontSizeGeneral,
+                  fontWeight: pw.FontWeight.bold)),
+          _figureRow('RATE', 'QTY', 'VALUE', head: true),
+          pw.Divider(thickness: 0.5),
+          pw.SizedBox(height: 3),
           ..._invoiceItemLines(invoice, settingType),
-          pw.SizedBox(height: 6),
-          pw.Text(
-              "----------------------------------------",
-              style: const pw.TextStyle(fontSize: fontSizeGeneral)),
-          pw.SizedBox(height: 10),
-          pw.Row(
-              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-              children: [
-                pw.Text('SUB AMOUNT :',
-                    style: const pw.TextStyle(fontSize: fontSizeGeneral)),
-                pw.Row(children: [
-                  invoice.tax! > 0.00
-                      ? pw.Text((invoice.grossTotal!).toStringAsFixed(2),
-                          style: const pw.TextStyle(fontSize: fontSizeGeneral))
-                      : pw.Text(invoice.netTotal!.toStringAsFixed(2),
-                          style: const pw.TextStyle(fontSize: fontSizeGeneral)),
-                  pw.SizedBox(width: 10)
-                ])
-              ]),
-          // pw.Row(
-          //     mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-          //     children: [
-          //       pw.Text('DISCOUNT :',
-          //           style: const pw.TextStyle(fontSize: fontSizeGeneral)),
-          //       pw.Row(children: [
-          //         pw.Text('0',
-          //             style: const pw.TextStyle(fontSize: fontSizeGeneral)),
-          //         pw.SizedBox(width: 10)
-          //       ])
-          //     ]),
+          pw.Divider(thickness: 0.5),
+          pw.SizedBox(height: 4),
+          _totalAmountRow(
+              'SUB AMOUNT :',
+              invoice.tax! > 0.00
+                  ? invoice.grossTotal!.toStringAsFixed(2)
+                  : invoice.netTotal!.toStringAsFixed(2)),
           if (invoice.tax! > 0.00)
-            pw.Row(
-                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                children: [
-                  pw.Text('VAT :',
-                      style: const pw.TextStyle(fontSize: fontSizeGeneral)),
-                  pw.Row(children: [
-                    pw.Text(invoice.tax!.toStringAsFixed(2),
-                        style: const pw.TextStyle(fontSize: fontSizeGeneral)),
-                    pw.SizedBox(width: 10)
-                  ])
-                ]),
-          pw.Row(
-              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-              children: [
-                pw.Text('TOTAL AMOUNT :',
-                    style: const pw.TextStyle(fontSize: fontSizeGeneral)),
-                pw.Row(children: [
-                  pw.Text(invoice.netTotal!.toStringAsFixed(2),
-                      style: const pw.TextStyle(fontSize: fontSizeGeneral)),
-                  pw.SizedBox(width: 10)
-                ])
-              ]),
-          pw.SizedBox(height: 10),
-          pw.Text(
-              "----------------------------------------",
-              style: const pw.TextStyle(fontSize: fontSizeGeneral)),
-          pw.SizedBox(height: 10),
-          pw.Text("Print Date : ${formatter.format(DateTime.now())}",
-              style: const pw.TextStyle(fontSize: fontSizeGeneral)),
+            _totalAmountRow('VAT :', invoice.tax!.toStringAsFixed(2)),
+          _totalAmountRow(
+              'TOTAL AMOUNT :', invoice.netTotal!.toStringAsFixed(2)),
+          pw.SizedBox(height: 4),
+          pw.Divider(thickness: 0.5),
           pw.SizedBox(height: 5),
+          pw.Text("Print Date : ${formatter.format(DateTime.now())}",
+              style: const pw.TextStyle(fontSize: invoiceFontSizeGeneral)),
+          pw.SizedBox(height: 2),
           pw.Text("Received goods in good condition.",
-              style: const pw.TextStyle(fontSize: fontSizeGeneral)),
-          pw.SizedBox(height: 40),
+              style: const pw.TextStyle(fontSize: invoiceFontSizeGeneral)),
+          pw.SizedBox(height: 20),
           pw.Container(
               child: pw.Row(
                   mainAxisAlignment: pw.MainAxisAlignment.spaceAround,
@@ -510,22 +522,27 @@ class PDFGenerator {
                   children: [
                 pw.Column(children: [
                   pw.Text('.................................',
-                      style: const pw.TextStyle(fontSize: fontSizeGeneral)),
-                  pw.SizedBox(height: 5),
+                      style:
+                          const pw.TextStyle(fontSize: invoiceFontSizeGeneral)),
+                  pw.SizedBox(height: 2),
                   pw.Text('CUST. SIGNATURE',
-                      style: const pw.TextStyle(fontSize: fontSizeGeneral))
+                      style:
+                          const pw.TextStyle(fontSize: invoiceFontSizeGeneral))
                 ]),
                 pw.Row(children: [
                   pw.Column(children: [
                     pw.Text('.................................',
-                        style: const pw.TextStyle(fontSize: fontSizeGeneral)),
-                    pw.SizedBox(height: 5),
+                        style: const pw.TextStyle(
+                            fontSize: invoiceFontSizeGeneral)),
+                    pw.SizedBox(height: 2),
                     pw.Text('REP. SIGNATURE',
-                        style: const pw.TextStyle(fontSize: fontSizeGeneral)),
+                        style: const pw.TextStyle(
+                            fontSize: invoiceFontSizeGeneral)),
                     pw.Text('($repName)',
-                        style: const pw.TextStyle(fontSize: fontSizeGeneral)),
+                        style: const pw.TextStyle(
+                            fontSize: invoiceFontSizeGeneral)),
                   ]),
-                  pw.SizedBox(width: 20),
+                  pw.SizedBox(width: 8),
                 ])
               ]))
         ],
@@ -570,8 +587,7 @@ class PDFGenerator {
           pw.Text("ADDRESS : ${customer.chtAccAddress}",
               style: const pw.TextStyle(fontSize: fontSizeGeneral)),
           pw.SizedBox(height: 15),
-          pw.Text(
-              "----------------------------------------",
+          pw.Text("----------------------------------------",
               style: const pw.TextStyle(fontSize: fontSizeGeneral)),
           pw.SizedBox(height: 10),
           pw.Text("PAY MODE : ${reciept.payMode}",
@@ -594,24 +610,22 @@ class PDFGenerator {
                 ]),
           pw.Text("AMOUNT : ${reciept.selectedAmount!.toStringAsFixed(2)}",
               style: const pw.TextStyle(fontSize: fontSizeGeneral)),
-          pw.Text(
-              "----------------------------------------",
+          pw.Text("----------------------------------------",
               style: const pw.TextStyle(fontSize: fontSizeGeneral)),
           pw.SizedBox(height: 10),
-          pw.Row(
-              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-              children: [
-                pw.Text("AMOUNT :",
-                    style: const pw.TextStyle(fontSize: fontSizeGeneral)),
-                pw.Row(children: [
+          pw.Padding(
+            padding: const pw.EdgeInsets.only(right: 120),
+            child: pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                children: [
+                  pw.Text("AMOUNT :",
+                      style: const pw.TextStyle(fontSize: fontSizeGeneral)),
                   pw.Text(reciept.selectedAmount!.toStringAsFixed(2),
                       style: const pw.TextStyle(fontSize: fontSizeGeneral)),
-                  pw.SizedBox(width: 10)
                 ]),
-              ]),
+          ),
           pw.SizedBox(height: 10),
-          pw.Text(
-              "----------------------------------------",
+          pw.Text("----------------------------------------",
               style: const pw.TextStyle(fontSize: fontSizeGeneral)),
           pw.SizedBox(height: 10),
           pw.Text("Print Date : ${formatter.format(DateTime.now())}",

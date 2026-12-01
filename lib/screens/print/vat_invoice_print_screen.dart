@@ -13,6 +13,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:pdf_image_renderer/pdf_image_renderer.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class VatInvoicePrintScreen extends StatefulWidget {
   final pw.Document document;
@@ -23,6 +24,7 @@ class VatInvoicePrintScreen extends StatefulWidget {
 }
 
 class _VatInvoicePrintScreenState extends State<VatInvoicePrintScreen> {
+  static const String _preferredPrinterKey = 'preferred_printer_address';
   late File file;
   final List<File> filesToPrint = [];
   bool isLoading = true;
@@ -95,24 +97,63 @@ class _VatInvoicePrintScreenState extends State<VatInvoicePrintScreen> {
     await Permission.bluetooth.request();
     await Permission.bluetoothConnect.request();
     await Permission.bluetoothScan.request();
-    bluetoothPrint.discoverPrinters();
     if (!mounted) {
       return;
     }
+
+    final preferences = await SharedPreferences.getInstance();
+    final preferredAddress = preferences.getString(_preferredPrinterKey);
     await _printerDiscoverySubscription?.cancel();
-    _printerDiscoverySubscription = bluetoothPrint.printerDiscoveryStream.listen(
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _devices.clear();
+      selectedDevice = null;
+      _devicesMsg = 'Searching...';
+    });
+
+    _printerDiscoverySubscription =
+        bluetoothPrint.printerDiscoveryStream.listen(
       (val) {
-        setState(() {
-          if (!_devices.any((element) => element.address == val.address)) {
-            _devices.add(val);
-          }
-          if (_devices.isEmpty) {
-            _devicesMsg = 'No Devices';
-          }
-        });
+        _addPrinter(val, preferredAddress);
       },
-      onError: (e) => log(e.toString()),
+      onError: (e) {
+        log(e.toString());
+        if (mounted && _devices.isEmpty) {
+          setState(() => _devicesMsg = 'No Devices');
+        }
+      },
     );
+
+    final pairedDevices = await bluetoothPrint.discoverPrinters();
+    for (final device in pairedDevices) {
+      _addPrinter(device, preferredAddress);
+    }
+  }
+
+  void _addPrinter(PrinterDevice device, String? preferredAddress) {
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      if (!_devices.any((item) => item.address == device.address)) {
+        _devices.add(device);
+      }
+      if (device.address == preferredAddress || selectedDevice == null) {
+        selectedDevice =
+            _devices.firstWhere((item) => item.address == device.address);
+      }
+      _devicesMsg = '';
+    });
+  }
+
+  Future<void> _selectPrinter(PrinterDevice? device) async {
+    setState(() => selectedDevice = device);
+    if (device != null) {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setString(_preferredPrinterKey, device.address);
+    }
   }
 
   Future<void> _startPrint(PrinterDevice device) async {
@@ -173,111 +214,109 @@ class _VatInvoicePrintScreenState extends State<VatInvoicePrintScreen> {
                   ),
                 )
               : Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(15),
-                  child: SizedBox(
-                    height: 60,
-                    child: InputDecorator(
-                      decoration: const InputDecoration(
-                        prefixIcon: Icon(Icons.bluetooth),
-                        labelText: 'Bluetooth Device',
-                        border: OutlineInputBorder(),
-                      ),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<PrinterDevice>(
-                          isExpanded: true,
-                          value: selectedDevice,
-                          hint: Text(_devicesMsg),
-                          onChanged: (PrinterDevice? newValue) {
-                            setState(() {
-                              selectedDevice = newValue;
-                            });
-                          },
-                          items: _devices.map((PrinterDevice value) {
-                            return DropdownMenuItem<PrinterDevice>(
-                              value: value,
-                              child: Text(value.name),
-                            );
-                          }).toList(),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(15),
+                      child: SizedBox(
+                        height: 60,
+                        child: InputDecorator(
+                          decoration: const InputDecoration(
+                            prefixIcon: Icon(Icons.bluetooth),
+                            labelText: 'Bluetooth Device',
+                            border: OutlineInputBorder(),
+                          ),
+                          child: DropdownButtonHideUnderline(
+                            child: DropdownButton<PrinterDevice>(
+                              isExpanded: true,
+                              value: selectedDevice,
+                              hint: Text(_devicesMsg),
+                              onChanged: _selectPrinter,
+                              items: _devices.map((PrinterDevice value) {
+                                return DropdownMenuItem<PrinterDevice>(
+                                  value: value,
+                                  child: Text(value.name),
+                                );
+                              }).toList(),
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ),
-                Expanded(
-                  child: PDFView(
-                    filePath: file.path,
-                    fitPolicy: FitPolicy.WIDTH,
-                    enableSwipe: true,
-                    autoSpacing: false,
-                    pageFling: false,
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: ElevatedButton(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.orange,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
+                    Expanded(
+                      child: PDFView(
+                        filePath: file.path,
+                        fitPolicy: FitPolicy.WIDTH,
+                        enableSwipe: true,
+                        autoSpacing: false,
+                        pageFling: false,
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.orange,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              onPressed: () {
+                                if (selectedDevice == null) {
+                                  Get.snackbar(
+                                    'Error',
+                                    'Select Device',
+                                    backgroundColor: Colors.red,
+                                    colorText: Colors.white,
+                                  );
+                                  return;
+                                }
+                                _startPrint(selectedDevice!);
+                              },
+                              child: const Text(
+                                'Print',
+                                style: TextStyle(
+                                    fontSize: 15, color: Colors.white),
+                              ),
                             ),
                           ),
-                          onPressed: () {
-                            if (selectedDevice == null) {
-                              Get.snackbar(
-                                'Error',
-                                'Select Device',
-                                backgroundColor: Colors.red,
-                                colorText: Colors.white,
-                              );
-                              return;
-                            }
-                            _startPrint(selectedDevice!);
-                          },
-                          child: const Text(
-                            'Print',
-                            style: TextStyle(fontSize: 15, color: Colors.white),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: ElevatedButton(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.orange.shade100,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.orange.shade100,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              onPressed: () => Navigator.of(context).pop(),
+                              child: const Text(
+                                'Close',
+                                style: TextStyle(
+                                    fontSize: 15, color: Colors.black),
+                              ),
                             ),
                           ),
-                          onPressed: () => Navigator.of(context).pop(),
-                          child: const Text(
-                            'Close',
-                            style: TextStyle(fontSize: 15, color: Colors.black),
+                          IconButton(
+                            onPressed: _initPrinter,
+                            icon: const Icon(Icons.refresh),
                           ),
-                        ),
+                        ],
                       ),
-                      IconButton(
-                        onPressed: _initPrinter,
-                        icon: const Icon(Icons.refresh),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: IconButton(
+                        onPressed: _shareToWhatsApp,
+                        iconSize: 36,
+                        color: const Color(0xFF25D366),
+                        icon: const Icon(Icons.chat),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: IconButton(
-                    onPressed: _shareToWhatsApp,
-                    iconSize: 36,
-                    color: const Color(0xFF25D366),
-                    icon: const Icon(Icons.chat),
-                  ),
-                ),
-              ],
-            ),
     );
   }
 }

@@ -15,11 +15,28 @@ import 'package:m_sales/models/reciept_save_body.dart';
 import 'package:m_sales/models/setting_types.dart';
 import 'package:m_sales/models/settlement_save_body.dart';
 
+enum SaveSendFailure { none, noConnection, rejected }
+
 class SaveDataService {
   DateTime now = DateTime.now();
   DateFormat formatter = DateFormat('yyyy-MM-dd HH:mm:ss');
+  SaveSendFailure lastSendFailure = SaveSendFailure.none;
+
+  void _beginSend() {
+    lastSendFailure = SaveSendFailure.none;
+  }
+
+  void _failRejected() {
+    lastSendFailure = SaveSendFailure.rejected;
+  }
+
+  void _failUnreachable(Object error) {
+    print('Save records unreachable: $error');
+    lastSendFailure = SaveSendFailure.noConnection;
+  }
 
   Future<bool> saveInvoices(List<InvoiceSaveBody> bodyList) async {
+    _beginSend();
     List body = [];
     bodyList.forEach((itm) {
       body.add(itm.toJson());
@@ -28,28 +45,26 @@ class SaveDataService {
     final url =
         Uri.parse('$BASER_URL/tapi/$TENENT/mobile/mobileSales/SaveInvoice');
     try {
-      final response = await http.post(url,
-          headers: {
-            'Content-Type': 'application/json',
-            "Authorization": "Bearer $accessToken"
-          },
-          body: jsonEncode(body));
+      final response = await http
+          .post(url,
+              headers: {
+                'Content-Type': 'application/json',
+                "Authorization": "Bearer $accessToken"
+              },
+              body: jsonEncode(body))
+          .timeout(const Duration(seconds: 45));
       if (response.statusCode == 200) {
-       // print('SaveInvoice OK: ${response.statusCode} ${response.body}');
         return true;
       } else {
-       //print('SaveInvoice FAILED');
-       // p rint('SaveInvoice URL: $url');
-       // print('SaveInvoice status: ${response.statusCode}');
-       // print('SaveInvoice reason: ${response.reasonPhrase}');
-       // print('SaveInvoice response body: ${response.body}');
+        print(
+            'SaveInvoice FAILED status: ${response.statusCode} body: ${response.body}');
         _logLong('SaveInvoice request JSON: ', jsonEncode(body));
+        _failRejected();
         return false;
       }
     } catch (error) {
-     // print('SaveInvoice ERROR: $error');
-     // print('SaveInvoice URL: $url');
       _logLong('SaveInvoice request JSON: ', jsonEncode(body));
+      _failUnreachable(error);
       return false;
     }
   }
@@ -66,6 +81,7 @@ class SaveDataService {
   }
 
   Future<bool> saveReciepts(List<RecieptSaveBody> bodyList) async {
+    _beginSend();
     List body = [];
     bodyList.forEach((itm) {
       body.add(itm.toJson());
@@ -74,53 +90,68 @@ class SaveDataService {
     final url =
         Uri.parse('$BASER_URL/tapi/$TENENT/mobile/mobileSales/SaveReceipt');
     try {
-      final response = await http.post(url,
-          headers: {
-            'Content-Type': 'application/json',
-            "Authorization": "Bearer $accessToken"
-          },
-          body: jsonEncode(body));
+      final response = await http
+          .post(url,
+              headers: {
+                'Content-Type': 'application/json',
+                "Authorization": "Bearer $accessToken"
+              },
+              body: jsonEncode(body))
+          .timeout(const Duration(seconds: 45));
       print(url);
       for (var element in bodyList) {
         print(element.toJson());
       }
-      print(response.body);
+      print('SaveReceipt status: ${response.statusCode} body: ${response.body}');
       if (response.statusCode == 200) {
         return true;
       } else {
+        _failRejected();
         return false;
       }
     } catch (error) {
+      print('SaveReceipt ERROR: $error');
+      _failUnreachable(error);
       return false;
     }
   }
 
   Future<bool> saveSettlements(List<SettlementSaveBody> bodyList) async {
+    _beginSend();
     List body = [];
     bodyList.forEach((itm) {
       body.add(itm.toJson());
     });
+    if (bodyList.isEmpty) {
+      return true;
+    }
     String accessToken = await Settings.getAccessToken();
     final url =
         Uri.parse('$BASER_URL/tapi/$TENENT/mobile/mobileSales/SaveSettlement');
     try {
-      final response = await http.post(url,
-          headers: {
-            'Content-Type': 'application/json',
-            "Authorization": "Bearer $accessToken"
-          },
-          body: jsonEncode(body));
+      final response = await http
+          .post(url,
+              headers: {
+                'Content-Type': 'application/json',
+                "Authorization": "Bearer $accessToken"
+              },
+              body: jsonEncode(body))
+          .timeout(const Duration(seconds: 45));
       print(url);
       for (var element in bodyList) {
         print(element.toJson());
       }
-      print(response.body);
+      print(
+          'SaveSettlement status: ${response.statusCode} body: ${response.body}');
       if (response.statusCode == 200) {
         return true;
       } else {
+        _failRejected();
         return false;
       }
     } catch (error) {
+      print('SaveSettlement ERROR: $error');
+      _failUnreachable(error);
       return false;
     }
   }
@@ -271,8 +302,8 @@ class SaveDataService {
           docTime = DateFormat('HH:mm:ss').format(invoiceSavedAt);
         }
       }
-      double balanceAmt =
-          await getBalanceAmountForInvoice(inv.invoiceId!, inv.netTotal!);
+      double balanceAmt = _money(await getBalanceAmountForInvoice(
+          inv.invoiceId!, inv.netTotal!));
       finalInvoiceList.add(InvoiceSaveBody(
           invoiceId: invoiceList.indexOf(inv),
           invoiceNo: inv.invoiceId,
@@ -346,14 +377,22 @@ class SaveDataService {
   List<RecieptSaveBody> finalRecieptList = [];
 
   for (var element in list) {
-    Customer customer =
-        await getCustomerByInvoiceId(element.invoiceId!);
+    final bool linked = await _receiptInvoiceExists(element.invoiceId);
+    final Customer? customer = linked
+        ? await getCustomerByInvoiceId(element.invoiceId!)
+        : await _customerOnReceipt(element);
+    if (customer == null) {
+      print(
+          'Receipt ${element.recieptId} skipped: customer ${element.chtAccAccNo} not found');
+      continue;
+    }
 
-    double balanceAmount =
-        await getBalanceAmountForReciept(
-      element.recieptId!,
-      element.paid!,
-    );
+    final double balanceAmount = linked
+        ? _money(await getBalanceAmountForReciept(
+            element.recieptId!,
+            element.paid!,
+          ))
+        : _money(element.selectedAmount ?? 0);
 
     finalRecieptList.add(
       RecieptSaveBody(
@@ -370,7 +409,7 @@ class SaveDataService {
         bankCode: element.bankCode ?? '',
         branchCode: element.branchCode ?? '',
         accountNo: element.accountNo ?? '',
-        amount: element.selectedAmount,
+        amount: _money(element.selectedAmount ?? 0),
         balanceAmount: balanceAmount,
         isSync: true,
         tripCode: _receiptTripCode(element.tripCode, currentTrip),
@@ -388,8 +427,11 @@ class SaveDataService {
     List<Reciept> list = await DatabaseHelper.instance.getAllReciepts();
     List<SettlementSaveBody> settlementList = [];
     for (var element in list) {
-      double? settleAmount =
-          await getSettleAmountForReciept(element.recieptId!);
+      if (!await _receiptInvoiceExists(element.invoiceId)) {
+        continue;
+      }
+      double? settleAmount = _money(
+          await getSettleAmountForReciept(element.recieptId!));
       settlementList.add(SettlementSaveBody(
           settleId: list.indexOf(element),
           invoiceNo: element.invoiceId,
@@ -399,6 +441,10 @@ class SaveDataService {
           tripCode: _receiptTripCode(element.tripCode, currentTrip)));
     }
     return settlementList;
+  }
+
+  double _money(num value) {
+    return double.parse(value.toStringAsFixed(2));
   }
 
   String _limitTripCode(String? value) {
@@ -463,6 +509,35 @@ class SaveDataService {
     return chequeList.firstWhere((element) {
       return element.recieptId == recieptId;
     });
+  }
+
+  /// A receipt taken without an invoice is stored with invoice id "-" .
+  Future<bool> _receiptInvoiceExists(String? invoiceId) async {
+    final String id = (invoiceId ?? '').trim();
+    if (id.isEmpty || id == '-') {
+      return false;
+    }
+    final String? userId = await Settings.getUserID();
+    final List<Invoice> invoices =
+        await DatabaseHelper.instance.getAllInvoices(userId!);
+    for (final Invoice invoice in invoices) {
+      if (invoice.invoiceId == id) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<Customer?> _customerOnReceipt(Reciept receipt) async {
+    if (receipt.chtAccAccNo == null) {
+      return null;
+    }
+    try {
+      return await DatabaseHelper.instance
+          .getCustomersByCustomerId(receipt.chtAccAccNo.toString());
+    } on StateError {
+      return null;
+    }
   }
 
   getCustomerByInvoiceId(String invoiceId) async {

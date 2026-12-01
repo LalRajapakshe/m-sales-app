@@ -20,6 +20,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:pdf_image_renderer/pdf_image_renderer.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class PrintScreen extends StatefulWidget {
   final Invoice? invoice;
@@ -40,6 +41,7 @@ class PrintScreen extends StatefulWidget {
 }
 
 class _PrintScreenState extends State<PrintScreen> {
+  static const String _preferredPrinterKey = 'preferred_printer_address';
   final PDFGenerator pdfGenerator = PDFGenerator();
   late pw.Document pdf;
   late File file;
@@ -56,8 +58,8 @@ class _PrintScreenState extends State<PrintScreen> {
 
   @override
   void initState() {
-    setPath();
     super.initState();
+    setPath();
   }
 
   setPath() async {
@@ -104,30 +106,61 @@ class _PrintScreenState extends State<PrintScreen> {
     await Permission.bluetoothConnect.request();
     await Permission.bluetoothScan.request();
 
-    bluetoothPrint.discoverPrinters();
-
     if (!mounted) return;
-    if (_printerDiscoverySubscription != null) {
-      await _printerDiscoverySubscription?.cancel();
-      _printerDiscoverySubscription = null;
-    }
+    final preferences = await SharedPreferences.getInstance();
+    final preferredAddress = preferences.getString(_preferredPrinterKey);
+
+    await _printerDiscoverySubscription?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _devices.clear();
+      selectedDevice = null;
+      _devicesMsg = 'Searching...';
+    });
+
     _printerDiscoverySubscription =
         bluetoothPrint.printerDiscoveryStream.listen(
       (val) {
-        setState(() {
-          if (!_devices.any((element) => element.address == val.address)) {
-            _devices.add(val);
-          }
-        });
-        if (_devices.isEmpty) {
-          setState(() {
-            _devicesMsg = "No Devices";
-          });
+        _addPrinter(val, preferredAddress);
+      },
+      onError: (e) {
+        log(e.toString());
+        if (mounted && _devices.isEmpty) {
+          setState(() => _devicesMsg = 'No Devices');
         }
       },
-      onError: (e) => log(e),
     );
-    
+
+    final pairedDevices = await bluetoothPrint.discoverPrinters();
+    for (final device in pairedDevices) {
+      _addPrinter(device, preferredAddress);
+    }
+    if (mounted && _devices.isEmpty) {
+      setState(() => _devicesMsg = 'Searching...');
+    }
+  }
+
+  void _addPrinter(PrinterDevice device, String? preferredAddress) {
+    if (!mounted) return;
+    setState(() {
+      if (!_devices.any((item) => item.address == device.address)) {
+        _devices.add(device);
+      }
+      if (device.address == preferredAddress || selectedDevice == null) {
+        selectedDevice = _devices.firstWhere(
+          (item) => item.address == device.address,
+        );
+      }
+      _devicesMsg = '';
+    });
+  }
+
+  Future<void> _selectPrinter(PrinterDevice? device) async {
+    setState(() => selectedDevice = device);
+    if (device != null) {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setString(_preferredPrinterKey, device.address);
+    }
   }
 
   Future<void> _startPrint(PrinterDevice device) async {
@@ -137,6 +170,12 @@ class _PrintScreenState extends State<PrintScreen> {
     } catch (e) {
       log(e.toString());
     }
+  }
+
+  @override
+  void dispose() {
+    _printerDiscoverySubscription?.cancel();
+    super.dispose();
   }
 
   @override
@@ -168,16 +207,14 @@ class _PrintScreenState extends State<PrintScreen> {
                             ),
                             child: DropdownButtonHideUnderline(
                               child: DropdownButton<PrinterDevice>(
+                                isExpanded: true,
                                 value: selectedDevice,
-                                onChanged: (PrinterDevice? newValue) {
-                                  setState(() {
-                                    selectedDevice = newValue;
-                                  });
-                                },
+                                hint: Text(_devicesMsg),
+                                onChanged: _selectPrinter,
                                 items: _devices.map((PrinterDevice value) {
                                   return DropdownMenuItem<PrinterDevice>(
                                     value: value,
-                                    child: Text(value.name ?? ''),
+                                    child: Text(value.name),
                                   );
                                 }).toList(),
                               ),
@@ -218,7 +255,7 @@ class _PrintScreenState extends State<PrintScreen> {
                               ),
                               onPressed: () {
                                 if (selectedDevice != null) {
-                                _startPrint(selectedDevice!);
+                                  _startPrint(selectedDevice!);
                                 } else {
                                   Get.snackbar(
                                     'Error',

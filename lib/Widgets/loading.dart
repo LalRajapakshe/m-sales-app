@@ -23,6 +23,10 @@ class Loading {
 
   void stopLoading(BuildContext context) {
     log("LOADING STOP");
-    Navigator.of(context).pop();
+    final NavigatorState navigator =
+        Navigator.of(context, rootNavigator: true);
+    if (navigator.canPop()) {
+      navigator.pop();
+    }
   }
 }

@@ -29,11 +29,17 @@ class PrinterService {
     }
   }
 
-  Future<void> discoverPrinters() async {
+  Future<List<PrinterDevice>> discoverPrinters() async {
     try {
-      await _channel.invokeMethod('discoverPrinters');
+      final List<dynamic>? devices =
+          await _channel.invokeListMethod<dynamic>('discoverPrinters');
+      return (devices ?? <dynamic>[])
+          .map((device) =>
+              PrinterDevice.fromJson(Map<String, dynamic>.from(device as Map)))
+          .toList();
     } on PlatformException catch (e) {
       log("Failed to discover printers: ${e.message}");
+      return <PrinterDevice>[];
     }
   }
 }

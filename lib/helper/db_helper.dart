@@ -1144,6 +1144,46 @@ class DatabaseHelper {
     return id;
   }
 
+  /// Lines saved earlier used the invoice prefix without the last letter
+  /// (header ME38N-14169, lines ME38-14169).
+  String? _legacyInvoiceLineId(String? invoiceId) {
+    if (invoiceId == null || invoiceId.length < 3) {
+      return null;
+    }
+    final int dash = invoiceId.lastIndexOf('-');
+    if (dash <= 1) {
+      return null;
+    }
+    final String legacy =
+        invoiceId.substring(0, dash - 1) + invoiceId.substring(dash);
+    if (legacy == invoiceId) {
+      return null;
+    }
+    return legacy;
+  }
+
+  Future<List<Map<String, Object?>>> _queryInvoiceLines(
+      DatabaseExecutor db, String? invoiceId) async {
+    final String id = invoiceId ?? '';
+    final List<Map<String, Object?>> exact = await db.query(
+      invoicedItemTable,
+      where: 'invoiceId = ?',
+      whereArgs: [id],
+    );
+    if (exact.isNotEmpty) {
+      return exact;
+    }
+    final String? legacy = _legacyInvoiceLineId(id);
+    if (legacy == null) {
+      return exact;
+    }
+    return db.query(
+      invoicedItemTable,
+      where: 'invoiceId = ?',
+      whereArgs: [legacy],
+    );
+  }
+
   Future<Invoice> getLastInvoice() async {
     String? userId = await Settings.getUserID();
     final db = await database;
@@ -1153,11 +1193,7 @@ class DatabaseHelper {
       whereArgs: [userId],
     );
     InvoiceDB invoice = InvoiceDB.fromJson(data.last);
-    final dataList = await db.query(
-      invoicedItemTable,
-      where: 'invoiceId = ?',
-      whereArgs: [invoice.invoiceId.toString()],
-    );
+    final dataList = await _queryInvoiceLines(db, invoice.invoiceId);
 
     List<LineItemsSelectedDb> result =
         dataList.map((e) => LineItemsSelectedDb.fromJson(e)).toList();
@@ -1196,11 +1232,7 @@ class DatabaseHelper {
       whereArgs: [userId, invId],
     );
     InvoiceDB invoice = InvoiceDB.fromJson(data.first);
-    final dataList = await db.query(
-      invoicedItemTable,
-      where: 'invoiceId = ?',
-      whereArgs: [invoice.invoiceId.toString()],
-    );
+    final dataList = await _queryInvoiceLines(db, invoice.invoiceId);
 
     List<LineItemsSelectedDb> result =
         dataList.map((e) => LineItemsSelectedDb.fromJson(e)).toList();
@@ -1239,11 +1271,7 @@ class DatabaseHelper {
       whereArgs: [userId, id],
     );
     InvoiceDB invoice = InvoiceDB.fromJson(data.first);
-    final dataList = await db.query(
-      invoicedItemTable,
-      where: 'invoiceId = ?',
-      whereArgs: [invoice.invoiceId.toString()],
-    );
+    final dataList = await _queryInvoiceLines(db, invoice.invoiceId);
 
     List<LineItemsSelectedDb> result =
         dataList.map((e) => LineItemsSelectedDb.fromJson(e)).toList();
@@ -1286,11 +1314,7 @@ class DatabaseHelper {
         data.map((e) => InvoiceDB.fromJson(e)).toList();
     List<Invoice> finalInvoiceList = [];
     for (var invoice in invoiceList) {
-      final dataList = await db.query(
-        invoicedItemTable,
-        where: 'invoiceId = ?',
-        whereArgs: [invoice.invoiceId.toString()],
-      );
+      final dataList = await _queryInvoiceLines(db, invoice.invoiceId);
       List<LineItemsSelectedDb> result =
           dataList.map((e) => LineItemsSelectedDb.fromJson(e)).toList();
       List<LineItemsSelected> finalList = [];
@@ -1335,11 +1359,7 @@ class DatabaseHelper {
         data.map((e) => InvoiceDB.fromJson(e)).toList();
     List<Invoice> finalInvoiceList = [];
     for (var invoice in invoiceList) {
-      final dataList = await db.query(
-        invoicedItemTable,
-        where: 'invoiceId = ?',
-        whereArgs: [invoice.invoiceId.toString()],
-      );
+      final dataList = await _queryInvoiceLines(db, invoice.invoiceId);
       List<LineItemsSelectedDb> result =
           dataList.map((e) => LineItemsSelectedDb.fromJson(e)).toList();
       List<LineItemsSelected> finalList = [];

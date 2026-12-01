@@ -2,7 +2,6 @@ package com.example.m_sales;
 
 import android.annotation.SuppressLint;
 import android.bluetooth.BluetoothAdapter;
-import android.bluetooth.BluetoothClass;
 import android.bluetooth.BluetoothDevice;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -32,9 +31,11 @@ import com.rt.printerlibrary.utils.ConnectListener;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import io.flutter.embedding.android.FlutterActivity;
 import io.flutter.embedding.engine.FlutterEngine;
@@ -53,6 +54,7 @@ public class MainActivity extends FlutterActivity {
     private IntentFilter mBluetoothIntentFilter;
     private BluetoothAdapter mBluetoothAdapter;
     private List<BluetoothDevice> foundDeviceList = new ArrayList<>();
+    private boolean isBluetoothReceiverRegistered = false;
 
     private RTPrinter rtPrinter = null;
     private PrinterFactory printerFactory;
@@ -74,9 +76,10 @@ public class MainActivity extends FlutterActivity {
                 @Override
                 public void onCancel(Object arguments) {
                     eventSink = null;
-                    if (mBluetoothReceiver != null) {
-                        unregisterReceiver(mBluetoothReceiver);
+                    if (mBluetoothAdapter != null && mBluetoothAdapter.isDiscovering()) {
+                        mBluetoothAdapter.cancelDiscovery();
                     }
+                    unregisterBluetoothReceiver();
                 }
             });
 
@@ -180,15 +183,70 @@ public class MainActivity extends FlutterActivity {
     private void discoverPrinters(MethodChannel.Result result) {
         foundDeviceList.clear();
         mBluetoothAdapter = BluetoothAdapter.getDefaultAdapter();
-        mBluetoothReceiver = new BluetoothDeviceReceiver();
+        if (mBluetoothAdapter == null) {
+            result.error("BT_UNAVAILABLE", "Bluetooth is not available", null);
+            return;
+        }
+
+        if (mBluetoothAdapter.isDiscovering()) {
+            mBluetoothAdapter.cancelDiscovery();
+        }
+        unregisterBluetoothReceiver();
+
+        final List<Map<String, String>> pairedPrinters = new ArrayList<>();
+        final Set<BluetoothDevice> bondedDevices =
+                new HashSet<>(mBluetoothAdapter.getBondedDevices());
+        for (BluetoothDevice device : bondedDevices) {
+            addDiscoveredDevice(device, pairedPrinters);
+        }
+
         mBluetoothReceiver = new BluetoothDeviceReceiver();
         mBluetoothIntentFilter = new IntentFilter();
         mBluetoothIntentFilter.addAction(BluetoothDevice.ACTION_FOUND);
         mBluetoothIntentFilter.addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED);
         mContext.registerReceiver(mBluetoothReceiver, mBluetoothIntentFilter);
+        isBluetoothReceiverRegistered = true;
         mBluetoothAdapter.startDiscovery();
 
-        result.success(null);
+        // Returning bonded devices makes an already paired printer available
+        // immediately; active discovery continues through the EventChannel.
+        result.success(pairedPrinters);
+    }
+
+    @SuppressLint("MissingPermission")
+    private void addDiscoveredDevice(
+            BluetoothDevice device, List<Map<String, String>> resultList) {
+        if (device == null || foundDeviceList.contains(device)) {
+            return;
+        }
+
+        foundDeviceList.add(device);
+        final Map<String, String> printerData = new HashMap<>();
+        printerData.put("address", device.getAddress());
+        final String deviceName = device.getName();
+        printerData.put("name",
+                deviceName == null || deviceName.isEmpty()
+                        ? device.getAddress()
+                        : deviceName);
+
+        if (resultList != null) {
+            resultList.add(printerData);
+        }
+        if (eventSink != null) {
+            eventSink.success(printerData);
+        }
+    }
+
+    private void unregisterBluetoothReceiver() {
+        if (isBluetoothReceiverRegistered && mBluetoothReceiver != null) {
+            try {
+                mContext.unregisterReceiver(mBluetoothReceiver);
+            } catch (IllegalArgumentException ignored) {
+                // The system can finish and unregister discovery concurrently.
+            }
+        }
+        isBluetoothReceiverRegistered = false;
+        mBluetoothReceiver = null;
     }
 
     private class BluetoothDeviceReceiver extends BroadcastReceiver {
@@ -199,24 +257,10 @@ public class MainActivity extends FlutterActivity {
            final  String action = intent.getAction();
             if (BluetoothDevice.ACTION_FOUND.equals(action)) {
                 final BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
-                @SuppressLint("MissingPermission") int devType = device.getBluetoothClass().getMajorDeviceClass();
-              //  if (devType != BluetoothClass.Device.Major.IMAGING) {
-              //      return;
-              //  }
-
-                if (!foundDeviceList.contains(device)) {
-                    System.out.println("FOUND DEVICE: " + device.getName() + " TYPE: " + devType);
-                    foundDeviceList.add(device);
-                    if (eventSink != null) {
-                        final Map<String, String> printerData = new HashMap<>();
-                        printerData.put("address", device.getAddress());
-                        printerData.put("name", device.getName());
-                        eventSink.success(printerData);
-                    }
-                }
+                addDiscoveredDevice(device, null);
             } else if (BluetoothAdapter.ACTION_DISCOVERY_FINISHED.equals(action)) {
                 mBluetoothAdapter.cancelDiscovery();
-                mContext.unregisterReceiver(mBluetoothReceiver);
+                unregisterBluetoothReceiver();
             }
         }
     }

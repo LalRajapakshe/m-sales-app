@@ -96,54 +96,91 @@ class _HomeState extends State<Home> {
     );
   }
 
-  postMethod() async {
+  static const String _noConnectionMessage =
+      'No connection. Invoices and receipts are still on the phone. Connect and try Save records again.';
+
+  String _rejectedMessage(String step) {
+    return '$step were not accepted by the server. Nothing further was sent. The phone data is still here.';
+  }
+
+  String _failureMessage(SaveDataService saveDataService, String step) {
+    if (saveDataService.lastSendFailure == SaveSendFailure.rejected) {
+      return _rejectedMessage(step);
+    }
+    return _noConnectionMessage;
+  }
+
+  /// Null means the invoices, receipts, and settlements were sent.
+  Future<String?> postMethod() async {
     Loading().startLoading(context);
-    SaveDataService saveDataService = SaveDataService();
-    List<InvoiceSaveBody> invoiceList = [];
-    List<RecieptSaveBody> recieptList = [];
-    List<SettlementSaveBody> settlementList = [];
+    try {
+      final bool hasValidToken = await Provider.of<AuthService>(
+        context,
+        listen: false,
+      ).ensureValidAccessToken();
+      if (!hasValidToken) {
+        return _noConnectionMessage;
+      }
+      final SaveDataService saveDataService = SaveDataService();
+      final List<InvoiceSaveBody> invoiceList =
+          await saveDataService.getInvoiceList(null);
+      final List<RecieptSaveBody> recieptList =
+          await saveDataService.getAllReceipts();
+      final List<SettlementSaveBody> settlementList =
+          await saveDataService.getSettlementList();
 
-    invoiceList = await saveDataService.getInvoiceList(null);
-    recieptList = await saveDataService.getAllReceipts();
-    settlementList = await saveDataService.getSettlementList();
+      print(
+          'Save records: invoices ${invoiceList.length}, receipts ${recieptList.length}, settlements ${settlementList.length}');
 
-    for (var element in invoiceList) {
-      print(element.toJson());
-    }
-    for (var element in recieptList) {
-      print(element.toJson());
-    }
-    for (var element in settlementList) {
-      print(element.toJson());
-    }
-
-    bool invRes = await saveDataService.saveInvoices(invoiceList);
-    bool recRes = await saveDataService.saveReciepts(recieptList);
-    bool setRes = await saveDataService.saveSettlements(settlementList);
-    SaveDataService().getDocAttribute();
-    Loading().stopLoading(context);
-    if (invRes && recRes && setRes) {
-      return true;
-    } else {
-      return false;
+      final bool invRes = await saveDataService.saveInvoices(invoiceList);
+      if (!invRes) {
+        return _failureMessage(saveDataService, 'Invoices');
+      }
+      final bool recRes = await saveDataService.saveReciepts(recieptList);
+      if (!recRes) {
+        return _failureMessage(saveDataService, 'Receipts');
+      }
+      final bool setRes = await saveDataService.saveSettlements(settlementList);
+      if (!setRes) {
+        return _failureMessage(saveDataService, 'Settlements');
+      }
+      try {
+        await saveDataService
+            .getDocAttribute()
+            .timeout(const Duration(seconds: 45));
+      } catch (error) {
+        print('Save records document sync stopped: $error');
+      }
+      return null;
+    } catch (error, stackTrace) {
+      print('Save records failed: $error');
+      print(stackTrace);
+      return _noConnectionMessage;
+    } finally {
+      try {
+        Loading().stopLoading(context);
+      } catch (error) {
+        print('Loading stop failed: $error');
+      }
     }
   }
 
   postData() async {
-    bool val = await postMethod();
-    if (val) {
+    final String? message = await postMethod();
+    if (message == null) {
       Get.snackbar(
         'Success',
         'Saved Successfully',
-        backgroundColor: Color.fromARGB(255, 50, 118, 52),
+        backgroundColor: const Color.fromARGB(255, 50, 118, 52),
         colorText: Colors.white,
       );
     } else {
       Get.snackbar(
-        'Error',
-        'Failed',
+        'Save records stopped',
+        message,
         backgroundColor: Colors.red,
         colorText: Colors.white,
+        duration: const Duration(seconds: 6),
       );
     }
   }
