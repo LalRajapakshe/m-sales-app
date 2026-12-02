@@ -30,7 +30,7 @@ class VatInvoicePdf {
     pw.Widget cell(String text, pw.TextStyle style,
         {pw.Alignment align = pw.Alignment.centerLeft}) {
       return pw.Padding(
-        padding: const pw.EdgeInsets.all(2),
+        padding: const pw.EdgeInsets.fromLTRB(2, 2, 1, 2),
         child: pw.Align(
           alignment: align,
           child: pw.Text(text, style: style),
@@ -121,10 +121,10 @@ class VatInvoicePdf {
       pw.Table(
         border: pw.TableBorder.all(width: 0.4),
         columnWidths: const {
-          0: pw.FlexColumnWidth(1.2),
-          1: pw.FlexColumnWidth(2.2),
-          2: pw.FlexColumnWidth(0.9),
-          3: pw.FlexColumnWidth(1.1),
+          0: pw.FlexColumnWidth(1.05),
+          1: pw.FlexColumnWidth(1.9),
+          2: pw.FlexColumnWidth(0.75),
+          3: pw.FlexColumnWidth(0.95),
           4: pw.FlexColumnWidth(1.4),
         },
         children: rows,
@@ -186,7 +186,7 @@ class VatInvoicePdf {
     pdf.addPage(
       pw.Page(
         pageFormat: PdfPageFormat(_pageWidth, pageHeight),
-        margin: const pw.EdgeInsets.all(8),
+        margin: const pw.EdgeInsets.fromLTRB(0, 8, 40, 8),
         build: (context) => pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: content,
@@ -205,7 +205,7 @@ pw.TableRow _totalRow(String label, String amount, pw.TextStyle style) {
         child: pw.Text(label, style: style),
       ),
       pw.Padding(
-        padding: const pw.EdgeInsets.all(2),
+        padding: const pw.EdgeInsets.fromLTRB(2, 2, 1, 2),
         child: pw.Align(
           alignment: pw.Alignment.centerRight,
           child: pw.Text(amount, style: style),
