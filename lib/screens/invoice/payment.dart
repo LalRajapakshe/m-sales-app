@@ -12,7 +12,6 @@ import 'package:m_sales/models/gin_response.dart';
 import 'package:m_sales/models/invoice.dart';
 import 'package:m_sales/models/reciept.dart';
 import 'package:m_sales/models/setting_types.dart';
-import 'package:m_sales/screens/print/pdf_create.dart';
 import 'package:m_sales/services/cart_service.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -175,9 +174,7 @@ class _PaymentPageState extends State<PaymentPage> {
       _showError('Invoice items are not ready');
       return;
     }
-    if (priceType != 'Cash' &&
-        priceType != 'Cheque' &&
-        priceType != 'Credit') {
+    if (priceType != 'Cash' && priceType != 'Cheque' && priceType != 'Credit') {
       _showError('Invoice must be Cash, Cheque or Credit');
       return;
     }

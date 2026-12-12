@@ -15,8 +15,7 @@ class VatInvoicePdf {
     final name = pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold);
     const body = pw.TextStyle(fontSize: 8);
     const grid = pw.TextStyle(fontSize: 7);
-    final gridHead =
-        pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold);
+    final gridHead = pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold);
 
     pw.Widget line(String label, String value) {
       return pw.Container(
@@ -55,7 +54,7 @@ class VatInvoicePdf {
           children: [
             cell(item.reference, grid),
             cell(item.description, grid),
-            cell(_quantityText(item.quantity), grid,
+            cell(item.quantity.toString(), grid,
                 align: pw.Alignment.centerRight),
             cell(money.format(item.unitPrice), grid,
                 align: pw.Alignment.centerRight),
@@ -136,15 +135,12 @@ class VatInvoicePdf {
           1: pw.FlexColumnWidth(1.2),
         },
         children: [
-          _totalRow('Total Value of Supply:', money.format(info.totalValueOfSupply), body),
-          _totalRow(
-              'VAT Amount (Total Value of Supply 18% Vat Rate)',
-              money.format(info.vatAmount),
-              body),
-          _totalRow(
-              'Total Amount/Consideration including VAT',
-              money.format(info.totalAmount),
-              gridHead),
+          _totalRow('Total Value of Supply:',
+              money.format(info.totalValueOfSupply), body),
+          _totalRow('VAT Amount (Total Value of Supply 18% Vat Rate)',
+              money.format(info.vatAmount), body),
+          _totalRow('Total Amount/Consideration including VAT',
+              money.format(info.totalAmount), gridHead),
         ],
       ),
       pw.Container(
@@ -253,11 +249,6 @@ int _lines(String text, int perLine) {
   return (trimmed.length / perLine).ceil();
 }
 
-String _quantityText(double quantity) {
-  final text = quantity.toStringAsFixed(3);
-  return text.replaceFirst(RegExp(r'\.?0+$'), '');
-}
-
 String amountInWords(double amount) {
   final bool negative = amount < 0;
   final double absAmount = amount.abs();
@@ -269,8 +260,7 @@ String amountInWords(double amount) {
     cents = 0;
   }
   final String rupeeWords = _intToWords(whole);
-  final String centWords =
-      cents == 0 ? '' : ' And Cents ${_intToWords(cents)}';
+  final String centWords = cents == 0 ? '' : ' And Cents ${_intToWords(cents)}';
   final String words = '$rupeeWords$centWords Only';
   return negative ? 'Minus $words' : words;
 }

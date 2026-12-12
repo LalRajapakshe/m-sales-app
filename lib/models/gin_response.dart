@@ -134,8 +134,7 @@ class LineItems {
     ginStuName = json['ginStuName'] ?? '';
     ginStuUnitName = json['ginStuUnitName'] ?? '';
     ginStuQuantity =
-        double.tryParse(json['ginStuQuantity'].toString().split('.').first) ??
-            0.0;
+        double.tryParse(json['ginStuQuantity']?.toString() ?? '') ?? 0.0;
     ginStuQuantityPkts = double.tryParse(
             json['ginStuQuantityPkts'].toString().split('.').first) ??
         0.0;

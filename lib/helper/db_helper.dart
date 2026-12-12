@@ -16,6 +16,20 @@ import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
 
+class MissingMasterDataInsertResult {
+  final int customersInserted;
+  final int priceRowsInserted;
+  final int customersReceived;
+  final int priceRowsReceived;
+
+  const MissingMasterDataInsertResult({
+    required this.customersInserted,
+    required this.priceRowsInserted,
+    required this.customersReceived,
+    required this.priceRowsReceived,
+  });
+}
+
 class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._internal();
   static Database? _database;
@@ -504,6 +518,105 @@ class DatabaseHelper {
     await batch.commit(noResult: true);
   }
 
+  Future<MissingMasterDataInsertResult> insertMissingMasterData({
+    required String userId,
+    required List<Customer> customers,
+    required List<Price> prices,
+  }) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final customerRows = await txn.query(
+        customerTable,
+        columns: [colChtAccAccNo],
+        where: '$colUserId = ?',
+        whereArgs: [userId],
+      );
+      final customerIds = customerRows
+          .map((row) => row[colChtAccAccNo]?.toString())
+          .whereType<String>()
+          .toSet();
+
+      final priceRows = await txn.query(
+        priceTable,
+        columns: [
+          colPrTbPriceTableCode,
+          colPrTbItemCode,
+          colPriceType,
+          colPrTbBatchCOde,
+        ],
+        where: '$colUserId = ?',
+        whereArgs: [userId],
+      );
+      final priceKeys = priceRows
+          .map((row) => _priceMasterKey(
+                row[colPrTbPriceTableCode],
+                row[colPrTbItemCode],
+                row[colPriceType],
+                row[colPrTbBatchCOde],
+              ))
+          .toSet();
+
+      final batch = txn.batch();
+      int customersInserted = 0;
+      int priceRowsInserted = 0;
+
+      for (final customer in customers) {
+        final customerId = customer.chtAccAccNo;
+        if (customerId == null) {
+          throw const FormatException(
+              'Customer data is missing its account number');
+        }
+        customer.userId = userId;
+        if (customerIds.add(customerId.toString())) {
+          batch.insert(customerTable, customer.toJson());
+          customersInserted++;
+        }
+      }
+
+      for (final price in prices) {
+        if (price.prTbPriceTableCode == null || price.prTbItemCode == null) {
+          throw const FormatException(
+              'Price data is missing its table or item code');
+        }
+        price.userId = userId;
+        final key = _priceMasterKey(
+          price.prTbPriceTableCode,
+          price.prTbItemCode,
+          price.priceType,
+          price.prTbBatchCOde,
+        );
+        if (priceKeys.add(key)) {
+          batch.insert(priceTable, price.toJson());
+          priceRowsInserted++;
+        }
+      }
+
+      if (customersInserted > 0 || priceRowsInserted > 0) {
+        await batch.commit(noResult: true);
+      }
+      return MissingMasterDataInsertResult(
+        customersInserted: customersInserted,
+        priceRowsInserted: priceRowsInserted,
+        customersReceived: customers.length,
+        priceRowsReceived: prices.length,
+      );
+    });
+  }
+
+  String _priceMasterKey(
+    Object? priceTableCode,
+    Object? itemCode,
+    Object? priceType,
+    Object? batchCode,
+  ) {
+    return jsonEncode([
+      priceTableCode?.toString(),
+      itemCode?.toString(),
+      priceType?.toString().trim().toLowerCase() ?? '',
+      batchCode?.toString() ?? '',
+    ]);
+  }
+
   Future<List<Customer>> getCustomersByUserId(String userId) async {
     final db = await database;
     final data = await db.query(
@@ -820,7 +933,8 @@ class DatabaseHelper {
         if (remaining <= 0) {
           break;
         }
-        final double handsOnQty = (row[colHandOnItemQty] as num?)?.toDouble() ?? 0;
+        final double handsOnQty =
+            (row[colHandOnItemQty] as num?)?.toDouble() ?? 0;
         final double take = remaining > handsOnQty ? handsOnQty : remaining;
         await db.update(
           lineItemsTable,
@@ -903,7 +1017,8 @@ class DatabaseHelper {
     Invoice invoice,
     DocDetails docDetails,
   ) async {
-    final List<LineItemsSelected> lines = invoice.items ?? <LineItemsSelected>[];
+    final List<LineItemsSelected> lines =
+        invoice.items ?? <LineItemsSelected>[];
     if (lines.isEmpty) {
       throw StateError('Invoice has no item lines');
     }
@@ -1111,9 +1226,8 @@ class DatabaseHelper {
       bankReceLastNo: _docDetails.bankReceLastNo,
       repShortCode: _docDetails.repShortCode,
       returnCode: _docDetails.returnCode,
-      invLastNo: isReturn
-          ? _docDetails.invLastNo
-          : (_docDetails.invLastNo ?? 0) + 1,
+      invLastNo:
+          isReturn ? _docDetails.invLastNo : (_docDetails.invLastNo ?? 0) + 1,
       returnLastNo: isReturn
           ? (_docDetails.returnLastNo ?? 0) + 1
           : _docDetails.returnLastNo,
@@ -1706,60 +1820,58 @@ class DatabaseHelper {
     await db.close();
   }
 
+  Future<void> clearTourCloseData(String userId) async {
+    final db = await database;
 
-Future<void> clearTourCloseData(String userId) async {
-  final db = await database;
-
-  await db.transaction((txn) async {
-    // Delete invoice line items first
-    final invoiceRows = await txn.query(
-      invoiceTable,
-      columns: [colInvoiceId],
-      where: '$colUserId = ?',
-      whereArgs: [userId],
-    );
-
-    final invoiceIds = invoiceRows
-        .map((row) => row[colInvoiceId]?.toString())
-        .whereType<String>()
-        .toList();
-
-    for (final invoiceId in invoiceIds) {
-      await txn.delete(
-        invoicedItemTable,
-        where: '$colInvoiceId = ?',
-        whereArgs: [invoiceId],
+    await db.transaction((txn) async {
+      // Delete invoice line items first
+      final invoiceRows = await txn.query(
+        invoiceTable,
+        columns: [colInvoiceId],
+        where: '$colUserId = ?',
+        whereArgs: [userId],
       );
-    }
 
-    // Delete invoices
-    await txn.delete(
-      invoiceTable,
-      where: '$colUserId = ?',
-      whereArgs: [userId],
-    );
+      final invoiceIds = invoiceRows
+          .map((row) => row[colInvoiceId]?.toString())
+          .whereType<String>()
+          .toList();
 
-    // Delete receipts
-    await txn.delete(
-      recieptTable,
-      where: '$colUserId = ?',
-      whereArgs: [userId],
-    );
+      for (final invoiceId in invoiceIds) {
+        await txn.delete(
+          invoicedItemTable,
+          where: '$colInvoiceId = ?',
+          whereArgs: [invoiceId],
+        );
+      }
 
-    // Delete GIN
-    await txn.delete(
-      ginTable,
-      where: '$colUserId = ?',
-      whereArgs: [userId],
-    );
+      // Delete invoices
+      await txn.delete(
+        invoiceTable,
+        where: '$colUserId = ?',
+        whereArgs: [userId],
+      );
 
-    // Delete GIN line items
-    await txn.delete(
-      lineItemsTable,
-      where: '$colUserId = ?',
-      whereArgs: [userId],
-    );
-  });
-}
+      // Delete receipts
+      await txn.delete(
+        recieptTable,
+        where: '$colUserId = ?',
+        whereArgs: [userId],
+      );
 
+      // Delete GIN
+      await txn.delete(
+        ginTable,
+        where: '$colUserId = ?',
+        whereArgs: [userId],
+      );
+
+      // Delete GIN line items
+      await txn.delete(
+        lineItemsTable,
+        where: '$colUserId = ?',
+        whereArgs: [userId],
+      );
+    });
+  }
 }

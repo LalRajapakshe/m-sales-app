@@ -297,7 +297,7 @@ class _LoginPageState extends State<LoginPage> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: <Widget>[
                       Text(
-                        "Version 1.6.4",
+                        "Version 1.6.5",
                         style: TextStyle(color: Colors.grey),
                       )
                     ],

@@ -14,7 +14,6 @@ import 'dart:convert';
 import 'package:m_sales/models/item.dart';
 import 'package:m_sales/models/price.dart';
 import 'package:m_sales/models/setting_types.dart';
-import 'package:m_sales/models/user_model.dart';
 import 'package:m_sales/services/auth_service.dart';
 import 'package:provider/provider.dart';
 
@@ -262,12 +261,115 @@ class CustomerProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  Future<MissingMasterDataInsertResult> syncMissingCustomersAndPrices(
+    String userId,
+    String activeFgn, {
+    Future<bool> Function()? refreshAccessToken,
+  }) async {
+    if (userId.trim().isEmpty || activeFgn.trim().isEmpty) {
+      throw ArgumentError('User and active trip are required for master sync');
+    }
+
+    final String formattedDate = formatter.format(DateTime.now());
+
+    Future<http.Response> getWithUnauthorizedRetry(Uri url) async {
+      Map<String, String> headers = {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ${await Settings.getAccessToken()}',
+      };
+      http.Response response = await http
+          .get(url, headers: headers)
+          .timeout(const Duration(seconds: 30));
+
+      if (response.statusCode == 401 && refreshAccessToken != null) {
+        final bool refreshed = await refreshAccessToken();
+        if (refreshed) {
+          headers = {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ${await Settings.getAccessToken()}',
+          };
+          response = await http
+              .get(url, headers: headers)
+              .timeout(const Duration(seconds: 30));
+        }
+      }
+      return response;
+    }
+
+    final customerUrl = Uri.parse(
+      '$BASER_URL/tapi/$TENENT/mobile/mobileSales/syncCustomerMaster',
+    ).replace(queryParameters: {
+      'UserId': userId,
+      'RequestDateTime': formattedDate,
+    });
+    final customerResponse = await getWithUnauthorizedRetry(customerUrl);
+    if (customerResponse.statusCode != 200) {
+      throw Exception(
+          'Customer master sync failed (${customerResponse.statusCode})');
+    }
+
+    if (customerResponse.body.trim().isEmpty) {
+      throw const FormatException('Customer master returned an empty response');
+    }
+    final decodedCustomers = json.decode(customerResponse.body);
+    if (decodedCustomers is! List) {
+      throw const FormatException('Invalid customer master response');
+    }
+    final customers = <Customer>[];
+    for (final row in decodedCustomers) {
+      if (row is! Map) {
+        throw const FormatException('Invalid customer master row');
+      }
+      final customer = Customer.fromJson(Map<String, dynamic>.from(row));
+      customer.userId = userId;
+      customers.add(customer);
+    }
+
+    final priceUrl = Uri.parse(
+      '$BASER_URL/tapi/$TENENT/mobile/mobileSales/syncPriceTableMaster',
+    ).replace(queryParameters: {
+      'UserId': userId,
+      'RequestDateTime': formattedDate,
+      'GinNo': activeFgn,
+    });
+    final priceResponse = await getWithUnauthorizedRetry(priceUrl);
+    if (priceResponse.statusCode != 200) {
+      throw Exception('Price table sync failed (${priceResponse.statusCode})');
+    }
+
+    if (priceResponse.body.trim().isEmpty) {
+      throw const FormatException('Price table returned an empty response');
+    }
+    final decodedPrices = json.decode(priceResponse.body);
+    if (decodedPrices is! List) {
+      throw const FormatException('Invalid price table response');
+    }
+    final prices = <Price>[];
+    for (final row in decodedPrices) {
+      if (row is! Map) {
+        throw const FormatException('Invalid price table row');
+      }
+      final price = Price.fromJson(Map<String, dynamic>.from(row));
+      price.userId = userId;
+      prices.add(price);
+    }
+
+    final result = await DatabaseHelper.instance.insertMissingMasterData(
+      userId: userId,
+      customers: customers,
+      prices: prices,
+    );
+    _customers = await DatabaseHelper.instance.getCustomersByUserId(userId);
+    _prices = await DatabaseHelper.instance.getPricesByUserId(userId);
+    notifyListeners();
+    return result;
+  }
+
   Future<List<GinResponse>> syncGinStuff(String userId) async {
     String formattedDate = formatter.format(now);
     String accessToken = await Settings.getAccessToken();
     final String? activeFgn = await Settings.getGinStuHdrFgnRefCode();
-    final bool hasActiveGin =
-        activeFgn != null && activeFgn.isNotEmpty;
+    final bool hasActiveGin = activeFgn != null && activeFgn.isNotEmpty;
     final String ginNoQuery = hasActiveGin ? activeFgn : 'NULL';
     final url = Uri.parse(
         '$BASER_URL/tapi/$TENENT/mobile/mobileSales/syncGinStuffHeader?GinNo=${Uri.encodeQueryComponent(ginNoQuery)}&UserId=${Uri.encodeQueryComponent(userId)}&RequestDateTime=${Uri.encodeQueryComponent(formattedDate)}');

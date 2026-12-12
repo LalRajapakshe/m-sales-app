@@ -396,7 +396,7 @@ class PDFGenerator {
       lines.add(pw.SizedBox(height: 1));
       lines.add(_figureRow(
         unitPrice.toStringAsFixed(2),
-        '${quantity.toStringAsFixed(1)} ${item.item!.ginStuUnitName ?? ''}',
+        '$quantity ${item.item!.ginStuUnitName ?? ''}',
         (quantity * unitPrice).toStringAsFixed(2),
       ));
       lines.add(pw.SizedBox(height: 4));
@@ -688,29 +688,33 @@ class PDFGenerator {
     List<pw.Page> recieptPageList = [];
     sharedPrefs = await SharedPreferences.getInstance();
 
-    if (invoice != null) {
-      final Invoice invoiceToPrint = await _invoiceWithItems(invoice);
-      if (!isOneCopy) {
-        final sellerPDF =
-            await createInvoicePDF(invoiceToPrint, customer, false);
-        recieptPageList.add(sellerPDF);
-      }
-      final customerPDF =
-          await createInvoicePDF(invoiceToPrint, customer, true);
-      recieptPageList.add(customerPDF);
-    }
-    if (recieptList.isNotEmpty) {
-      for (var reciept in recieptList) {
-        if (!isOneCopy) {
-          final sellerReciept =
-              await createRecieptPDF(reciept, customer, false);
-          recieptPageList.add(sellerReciept);
-        }
-        final customerReciept = await createRecieptPDF(reciept, customer, true);
+    final Invoice? invoiceToPrint =
+        invoice == null ? null : await _invoiceWithItems(invoice);
 
-        recieptPageList.add(customerReciept);
+    if (!isOneCopy) {
+      if (invoiceToPrint != null) {
+        recieptPageList.add(
+          await createInvoicePDF(invoiceToPrint, customer, false),
+        );
+      }
+      for (final reciept in recieptList) {
+        recieptPageList.add(
+          await createRecieptPDF(reciept, customer, false),
+        );
       }
     }
+
+    if (invoiceToPrint != null) {
+      recieptPageList.add(
+        await createInvoicePDF(invoiceToPrint, customer, true),
+      );
+    }
+    for (final reciept in recieptList) {
+      recieptPageList.add(
+        await createRecieptPDF(reciept, customer, true),
+      );
+    }
+
     pw.Document pdfFinal = await createCombinedPDF(recieptPageList);
     return pdfFinal;
 //     // await Printing.layoutPdf(

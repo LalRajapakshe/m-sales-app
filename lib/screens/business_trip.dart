@@ -1,3 +1,5 @@
+import 'dart:developer';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:m_sales/Widgets/full_screen_loading.dart';
@@ -35,100 +37,184 @@ class _SecondPageState extends State<SecondPage> {
   }
 
   Future<void> getData() async {
-  userId = await Settings.getUserID() ?? '';
-  String? inprogressGin = await Settings.getGinStuHdrFgnRefCode();
+    userId = await Settings.getUserID() ?? '';
+    String? inprogressGin = await Settings.getGinStuHdrFgnRefCode();
 
-  List<ClosedTrip> closedTripList =
-      await DatabaseHelper.instance.getclosedTrips();
+    List<ClosedTrip> closedTripList =
+        await DatabaseHelper.instance.getclosedTrips();
 
-  List<GinResponse> fetchedGinResponses =
-      await DatabaseHelper.instance.getAllGinResponsesByUserId(userId!);
+    List<GinResponse> fetchedGinResponses =
+        await DatabaseHelper.instance.getAllGinResponsesByUserId(userId!);
 
-  // Always rebuild the list from fresh DB data.
-  ginResponses.clear();
+    // Always rebuild the list from fresh DB data.
+    ginResponses.clear();
 
-  if (inprogressGin == null || inprogressGin.isEmpty) {
-    if (closedTripList.isNotEmpty) {
-      for (var ginRes in fetchedGinResponses) {
-        bool isClosedGin = false;
+    if (inprogressGin == null || inprogressGin.isEmpty) {
+      if (closedTripList.isNotEmpty) {
+        for (var ginRes in fetchedGinResponses) {
+          bool isClosedGin = false;
 
-        for (var trip in closedTripList) {
-          if (ginRes.ginStuHdrFgnRefCode ==
-              trip.ginStuHdrFgnRefCode) {
-            isClosedGin = true;
-            break;
+          for (var trip in closedTripList) {
+            if (ginRes.ginStuHdrFgnRefCode == trip.ginStuHdrFgnRefCode) {
+              isClosedGin = true;
+              break;
+            }
+          }
+
+          if (!isClosedGin) {
+            ginResponses.add(ginRes);
           }
         }
-
-        if (!isClosedGin) {
-          ginResponses.add(ginRes);
-        }
+      } else {
+        ginResponses.addAll(fetchedGinResponses);
       }
     } else {
-      ginResponses.addAll(fetchedGinResponses);
+      // Only add the in-progress GIN if it exists in the refreshed data.
+      final matchingGin = fetchedGinResponses.where(
+        (element) => element.ginStuHdrFgnRefCode == inprogressGin,
+      );
+
+      if (matchingGin.isNotEmpty) {
+        ginResponses.add(matchingGin.first);
+      }
     }
-  } else {
-    // Only add the in-progress GIN if it exists in the refreshed data.
-    final matchingGin = fetchedGinResponses.where(
-      (element) =>
-          element.ginStuHdrFgnRefCode == inprogressGin,
+
+    // Remove duplicate GINs with the same FGN reference code.
+    final uniqueGinResponses = <String, GinResponse>{};
+
+    for (final gin in ginResponses) {
+      final refCode = gin.ginStuHdrFgnRefCode;
+
+      if (refCode != null && refCode.isNotEmpty) {
+        uniqueGinResponses[refCode] = gin;
+      }
+    }
+
+    ginResponses = uniqueGinResponses.values.toList();
+
+    // Make sure the selected dropdown value still exists
+    // exactly once in the current list.
+    final matchingSelectedTrip = ginResponses.where(
+      (gin) => gin.ginStuHdrFgnRefCode == selectedTrip,
     );
 
-    if (matchingGin.isNotEmpty) {
-      ginResponses.add(matchingGin.first);
+    if (selectedTrip != null && matchingSelectedTrip.length != 1) {
+      selectedTrip = null;
+    }
+
+    // If there is an in-progress GIN, select it.
+    if (inprogressGin != null &&
+        inprogressGin.isNotEmpty &&
+        ginResponses.any(
+          (gin) => gin.ginStuHdrFgnRefCode == inprogressGin,
+        )) {
+      selectedTrip = inprogressGin;
+    }
+
+    if (ginResponses.isEmpty) {
+      buttonText = 'Log In';
+
+      Get.snackbar(
+        'Error',
+        'No trips available',
+        backgroundColor: Colors.red,
+        colorText: Colors.white,
+      );
+    }
+
+    if (mounted) {
+      setState(() {
+        isLoading = false;
+      });
     }
   }
 
-  // Remove duplicate GINs with the same FGN reference code.
-final uniqueGinResponses = <String, GinResponse>{};
+  Future<void> _takeNewCustomerAndPriceTable() async {
+    final authService = Provider.of<AuthService>(context, listen: false);
+    final customerProvider =
+        Provider.of<CustomerProvider>(context, listen: false);
+    final String? activeFgn = await Settings.getGinStuHdrFgnRefCode();
+    if (!mounted) {
+      return;
+    }
+    if (activeFgn == null || activeFgn.trim().isEmpty) {
+      Get.snackbar(
+        'Trip Required',
+        'Start a trip before downloading customer and price table data.',
+        backgroundColor: Colors.orange,
+        colorText: Colors.white,
+      );
+      return;
+    }
+    if (userId == null || userId!.trim().isEmpty) {
+      Get.snackbar(
+        'Sync Failed',
+        'User information is unavailable. Please sign in again.',
+        backgroundColor: Colors.red,
+        colorText: Colors.white,
+      );
+      return;
+    }
 
-for (final gin in ginResponses) {
-  final refCode = gin.ginStuHdrFgnRefCode;
+    Loading().startLoading(context);
+    try {
+      final hasValidToken = await authService.ensureValidAccessToken();
+      if (!mounted) {
+        return;
+      }
+      if (!hasValidToken) {
+        Get.snackbar(
+          'Connection Required',
+          'Connect to the internet and try again.',
+          backgroundColor: Colors.red,
+          colorText: Colors.white,
+        );
+        return;
+      }
 
-  if (refCode != null && refCode.isNotEmpty) {
-    uniqueGinResponses[refCode] = gin;
+      final result = await customerProvider.syncMissingCustomersAndPrices(
+        userId!,
+        activeFgn,
+        refreshAccessToken: authService.refreshAccessToken,
+      );
+      if (!mounted) {
+        return;
+      }
+      final String resultMessage;
+      if (result.customersInserted == 0 && result.priceRowsInserted == 0) {
+        if (result.customersReceived == 0 && result.priceRowsReceived == 0) {
+          resultMessage =
+              'No customer or price rows were returned for this trip.';
+        } else {
+          resultMessage =
+              'No new customer or price rows were found. Existing records were kept unchanged.';
+        }
+      } else {
+        resultMessage = 'Added ${result.customersInserted} customers and '
+            '${result.priceRowsInserted} price rows. Existing records were kept unchanged.';
+      }
+      Get.snackbar(
+        'Sync Complete',
+        resultMessage,
+        backgroundColor: Colors.green,
+        colorText: Colors.white,
+      );
+    } catch (error, stackTrace) {
+      log('ADDITIVE MASTER SYNC ERROR', error: error, stackTrace: stackTrace);
+      if (mounted) {
+        Get.snackbar(
+          'Sync Failed',
+          'Customer and price data could not be downloaded. No records were replaced.',
+          backgroundColor: Colors.red,
+          colorText: Colors.white,
+        );
+      }
+    } finally {
+      if (mounted) {
+        Loading().stopLoading(context);
+      }
+    }
   }
-}
-
-ginResponses = uniqueGinResponses.values.toList();
-
-
-  // Make sure the selected dropdown value still exists
-  // exactly once in the current list.
-  final matchingSelectedTrip = ginResponses.where(
-    (gin) => gin.ginStuHdrFgnRefCode == selectedTrip,
-  );
-
-  if (selectedTrip != null && matchingSelectedTrip.length != 1) {
-    selectedTrip = null;
-  }
-
-  // If there is an in-progress GIN, select it.
-  if (inprogressGin != null &&
-      inprogressGin.isNotEmpty &&
-      ginResponses.any(
-        (gin) => gin.ginStuHdrFgnRefCode == inprogressGin,
-      )) {
-    selectedTrip = inprogressGin;
-  }
-
-  if (ginResponses.isEmpty) {
-    buttonText = 'Log In';
-
-    Get.snackbar(
-      'Error',
-      'No trips available',
-      backgroundColor: Colors.red,
-      colorText: Colors.white,
-    );
-  }
-
-  if (mounted) {
-    setState(() {
-      isLoading = false;
-    });
-  }
-}
 
   @override
   Widget build(BuildContext context) {
@@ -184,7 +270,8 @@ ginResponses = uniqueGinResponses.values.toList();
                                     .where((code) => code.isNotEmpty)
                                     .toSet()
                                     .toList();
-                                print('FRESH GIN - FGN from this response: $newFgns');
+                                print(
+                                    'FRESH GIN - FGN from this response: $newFgns');
                                 if (newFgns.isEmpty) {
                                   Get.snackbar(
                                     'Sync Failed',
@@ -225,6 +312,20 @@ ginResponses = uniqueGinResponses.values.toList();
                             }
                           },
                           icon: const Icon(Icons.sync)),
+                      PopupMenuButton<String>(
+                        tooltip: 'More options',
+                        onSelected: (value) {
+                          if (value == 'take_new_customer_and_price_table') {
+                            _takeNewCustomerAndPriceTable();
+                          }
+                        },
+                        itemBuilder: (context) => const [
+                          PopupMenuItem<String>(
+                            value: 'take_new_customer_and_price_table',
+                            child: Text('Take New Customer and Price Table'),
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                   Expanded(

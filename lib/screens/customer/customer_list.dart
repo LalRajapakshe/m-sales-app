@@ -105,37 +105,34 @@ class _CustomerListState extends State<CustomerList> {
     return Scaffold(
       body: isLoading
           ? const FullScreenLoading()
-          : customerList.isEmpty
-              ? const Center(
-                  child: Text('No Customers'),
-                )
-              : Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(5, 10, 5, 0),
-                      child: CustomTextField(
-                        name: '',
-                        controller: customerController,
-                        hint: "Search",
-                        onChange: (v) {
-                          setState(() {
-                            customerListSearchResult =
-                                customerList.where((cus) {
-                              return cus.chtAccName!.toLowerCase().contains(
-                                  customerController.text.trim().toLowerCase());
-                            }).toList();
-                          });
-                        },
-                        prefixIcon: Icons.search,
-                        textInputType: TextInputType.none,
-                        obscureText: false,
-                        textCapitalization: TextCapitalization.words,
-                      ),
-                    ),
-                    customerListSearchResult.isEmpty
-                        ? SizedBox.shrink()
-                        : Expanded(
-                            child: ListView.builder(
+          : Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(5, 10, 5, 0),
+                  child: CustomTextField(
+                    name: '',
+                    controller: customerController,
+                    hint: "Search",
+                    onChange: (v) {
+                      setState(() {
+                        customerListSearchResult = customerList.where((cus) {
+                          return cus.chtAccName!.toLowerCase().contains(
+                              customerController.text.trim().toLowerCase());
+                        }).toList();
+                      });
+                    },
+                    prefixIcon: Icons.search,
+                    textInputType: TextInputType.text,
+                    obscureText: false,
+                    textCapitalization: TextCapitalization.words,
+                  ),
+                ),
+                Expanded(
+                  child: customerList.isEmpty
+                      ? const Center(child: Text('No Customers'))
+                      : customerListSearchResult.isEmpty
+                          ? const SizedBox.shrink()
+                          : ListView.builder(
                               shrinkWrap: true,
                               itemCount: customerListSearchResult.length,
                               itemBuilder: (context, index) {
@@ -172,9 +169,9 @@ class _CustomerListState extends State<CustomerList> {
                                 );
                               },
                             ),
-                          ),
-                  ],
                 ),
+              ],
+            ),
       floatingActionButton: FloatingActionButton(
         backgroundColor: Colors.orange[400],
         onPressed: () {

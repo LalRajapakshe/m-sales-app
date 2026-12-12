@@ -39,8 +39,8 @@ android {
         targetSdkVersion 35
         // Keep the Android package version stable even when local.properties
         // contains values left by an older Flutter build.
-        versionCode 3
-        versionName "1.6.4"
+        versionCode 4
+        versionName "1.6.5"
     }
 
     buildTypes {
