@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:jwt_decoder/jwt_decoder.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:m_sales/Widgets/loading.dart';
 import 'package:m_sales/api/api_consts.dart';
 import 'package:m_sales/helper/app_helper.dart';
@@ -31,6 +32,13 @@ class _LoginPageState extends State<LoginPage> {
   String? selectedBusiness;
   String? selectedTrip;
   bool passwordVisibility = false;
+  late final Future<PackageInfo> _packageInfo;
+
+  @override
+  void initState() {
+    super.initState();
+    _packageInfo = PackageInfo.fromPlatform();
+  }
 
   void _login() async {
     try {
@@ -293,12 +301,22 @@ class _LoginPageState extends State<LoginPage> {
                     ],
                   ),
                   const SizedBox(height: 30),
-                  const Row(
+                  Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: <Widget>[
-                      Text(
-                        "Version 1.6.5",
-                        style: TextStyle(color: Colors.grey),
+                      FutureBuilder<PackageInfo>(
+                        future: _packageInfo,
+                        builder: (context, snapshot) {
+                          final version = snapshot.hasError
+                              ? 'Version unavailable'
+                              : snapshot.hasData
+                                  ? 'Version ${snapshot.data!.version}'
+                                  : 'Loading version...';
+                          return Text(
+                            version,
+                            style: const TextStyle(color: Colors.grey),
+                          );
+                        },
                       )
                     ],
                   ),

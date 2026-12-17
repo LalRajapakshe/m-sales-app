@@ -181,17 +181,20 @@ class _SecondPageState extends State<SecondPage> {
         return;
       }
       final String resultMessage;
-      if (result.customersInserted == 0 && result.priceRowsInserted == 0) {
+      if (result.customersInserted == 0 &&
+          result.priceRowsInserted == 0 &&
+          result.priceRowsUpdated == 0) {
         if (result.customersReceived == 0 && result.priceRowsReceived == 0) {
           resultMessage =
               'No customer or price rows were returned for this trip.';
         } else {
           resultMessage =
-              'No new customer or price rows were found. Existing records were kept unchanged.';
+              'No new customers or price rows were found, and no existing prices changed.';
         }
       } else {
-        resultMessage = 'Added ${result.customersInserted} customers and '
-            '${result.priceRowsInserted} price rows. Existing records were kept unchanged.';
+        resultMessage = 'Added ${result.customersInserted} customers, '
+            'added ${result.priceRowsInserted} price rows, and updated '
+            '${result.priceRowsUpdated} existing price rows.';
       }
       Get.snackbar(
         'Sync Complete',

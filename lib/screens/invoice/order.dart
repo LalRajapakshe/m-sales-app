@@ -9,6 +9,7 @@ import 'package:m_sales/models/gin_response.dart';
 import 'package:m_sales/models/setting_types.dart';
 import 'package:m_sales/screens/invoice/order_history.dart';
 import 'package:m_sales/services/cart_service.dart';
+import 'package:m_sales/utils/quantity_utils.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -547,64 +548,64 @@ class _OrderPageState extends State<OrderPage> {
             ),
           ),
           Container(
-              padding: const EdgeInsets.all(
-                  5.0), // Adjust the value as per your requirement
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Radio(
-                        value: 'Cash',
-                        groupValue: priceType,
-                        onChanged: (value) {
-                          setState(() {
-                            priceType = value!;
-                          });
-                          Provider.of<CartService>(context, listen: false)
-                              .clearCart();
-                          Provider.of<CartService>(context, listen: false)
-                              .priceType = value!;
-                          getMasterData();
-                        },
-                      ),
-                      const Text('Cash'),
-                      Radio(
-                        value: 'Cheque',
-                        groupValue: priceType,
-                        onChanged: (value) {
-                          setState(() {
-                            priceType = value!;
-                          });
-                          Provider.of<CartService>(context, listen: false)
-                              .clearCart();
-                          Provider.of<CartService>(context, listen: false)
-                              .priceType = value!;
-                          getMasterData();
-                        },
-                      ),
-                      const Text('Cheque'),
-                      Radio(
-                        value: 'Credit',
-                        groupValue: priceType,
-                        onChanged: (value) {
-                          setState(() {
-                            priceType = value!;
-                          });
-                          Provider.of<CartService>(context, listen: false)
-                              .clearCart();
-                          Provider.of<CartService>(context, listen: false)
-                              .priceType = value!;
-                          getMasterData();
-                        },
-                      ),
-                      const Text('Credit'),
-                    ],
-                  ),
-                ],
-              ),
+            padding: const EdgeInsets.all(
+                5.0), // Adjust the value as per your requirement
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Radio(
+                      value: 'Cash',
+                      groupValue: priceType,
+                      onChanged: (value) {
+                        setState(() {
+                          priceType = value!;
+                        });
+                        Provider.of<CartService>(context, listen: false)
+                            .clearCart();
+                        Provider.of<CartService>(context, listen: false)
+                            .priceType = value!;
+                        getMasterData();
+                      },
+                    ),
+                    const Text('Cash'),
+                    Radio(
+                      value: 'Cheque',
+                      groupValue: priceType,
+                      onChanged: (value) {
+                        setState(() {
+                          priceType = value!;
+                        });
+                        Provider.of<CartService>(context, listen: false)
+                            .clearCart();
+                        Provider.of<CartService>(context, listen: false)
+                            .priceType = value!;
+                        getMasterData();
+                      },
+                    ),
+                    const Text('Cheque'),
+                    Radio(
+                      value: 'Credit',
+                      groupValue: priceType,
+                      onChanged: (value) {
+                        setState(() {
+                          priceType = value!;
+                        });
+                        Provider.of<CartService>(context, listen: false)
+                            .clearCart();
+                        Provider.of<CartService>(context, listen: false)
+                            .priceType = value!;
+                        getMasterData();
+                      },
+                    ),
+                    const Text('Credit'),
+                  ],
+                ),
+              ],
             ),
+          ),
           Expanded(
             child: isLoading
                 ? const FullScreenLoading()
@@ -615,138 +616,138 @@ class _OrderPageState extends State<OrderPage> {
                       mainAxisSpacing: 2.0,
                       crossAxisSpacing: 2.0,
                       padding: const EdgeInsets.only(bottom: 72),
-                    children: List.generate(
-                      finalItemList.length,
-                      (index) => Stack(
-                        children: [
-                          GestureDetector(
-                            onTap: () {
-                              onClickedCard(finalItemListWithMinMax[index]
-                                  .ginStuItemCode
-                                  .toString());
-                            },
-                            child: Card(
-                              elevation: 2,
-                              child: Column(
-                                children: [
-                                  const SizedBox(height: 10),
-                                  Image.asset(
-                                    'images/no_image.png',
-                                    width: 80,
-                                    height: 60,
-                                    fit: BoxFit.fill,
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Expanded(
-                                    // Wrap the Column in an Expanded widget
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.start,
-                                          children: [
-                                            const SizedBox(width: 5),
-                                            Text(
-                                              '${finalItemListWithMinMax[index].handsOnQty?.toStringAsFixed(2)} / ${finalItemListWithMinMax[index].selectedQty?.toStringAsFixed(2) ?? '0.00'} ${finalItemListWithMinMax[index].ginStuUnitName ?? ''}',
-                                              style: const TextStyle(
-                                                  color: Colors.orange,
-                                                  fontSize: 14,
-                                                  fontWeight: FontWeight.bold),
-                                            ),
-                                          ],
-                                        ),
-                                        Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.start,
-                                          children: [
-                                            const SizedBox(width: 5),
-                                            SizedBox(
-                                              width: MediaQuery.of(context)
-                                                          .size
-                                                          .width /
-                                                      2 -
-                                                  40,
-                                              child: Column(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                children: [
-                                                  Text(
-                                                    finalItemListWithMinMax[
-                                                                index]
-                                                            .ginStuName
-                                                            ?.trim() ??
-                                                        '',
-                                                    style: const TextStyle(
-                                                        color: Colors.black54,
-                                                        fontSize: 14,
-                                                        fontWeight:
-                                                            FontWeight.bold),
-                                                  ),
-                                                  Text(
-                                                    'I/C - ${finalItemListWithMinMax[index].ginStuItemCode ?? ''}',
-                                                    style: const TextStyle(
-                                                        color: Colors.black54,
-                                                        fontSize: 14,
-                                                        fontWeight:
-                                                            FontWeight.bold),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.start,
-                                          children: [
-                                            const SizedBox(width: 5),
-                                            Text(
-                                              !(finalItemListWithMinMax[index]
-                                                          .min ==
-                                                      finalItemListWithMinMax[
-                                                              index]
-                                                          .max)
-                                                  ? 'LKR ${finalItemListWithMinMax[index].min?.toStringAsFixed(2) ?? 0.00} - ${finalItemListWithMinMax[index].max?.toStringAsFixed(2) ?? 0.00}'
-                                                  : 'LKR ${finalItemListWithMinMax[index].itMstDefualtPrice?.toStringAsFixed(2) ?? 0.00}',
-                                              style: const TextStyle(
-                                                  fontSize: 14,
-                                                  fontWeight: FontWeight.bold),
-                                            ),
-                                          ],
-                                        ),
-                                      ],
+                      children: List.generate(
+                        finalItemList.length,
+                        (index) => Stack(
+                          children: [
+                            GestureDetector(
+                              onTap: () {
+                                onClickedCard(finalItemListWithMinMax[index]
+                                    .ginStuItemCode
+                                    .toString());
+                              },
+                              child: Card(
+                                elevation: 2,
+                                child: Column(
+                                  children: [
+                                    const SizedBox(height: 10),
+                                    Image.asset(
+                                      'images/no_image.png',
+                                      width: 80,
+                                      height: 60,
+                                      fit: BoxFit.fill,
                                     ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            top: 0,
-                            left: 0,
-                            child: Container(
-                              padding: const EdgeInsets.all(4),
-                              decoration: const BoxDecoration(
-                                color: Colors.orange,
-                                borderRadius: BorderRadius.only(
-                                  topLeft: Radius.circular(8),
-                                  bottomRight: Radius.circular(8),
+                                    const SizedBox(height: 8),
+                                    Expanded(
+                                      // Wrap the Column in an Expanded widget
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.start,
+                                            children: [
+                                              const SizedBox(width: 5),
+                                              Text(
+                                                '${finalItemListWithMinMax[index].handsOnQty?.toStringAsFixed(2)} / ${finalItemListWithMinMax[index].selectedQty?.toStringAsFixed(2) ?? '0.00'} ${finalItemListWithMinMax[index].ginStuUnitName ?? ''}',
+                                                style: const TextStyle(
+                                                    color: Colors.orange,
+                                                    fontSize: 14,
+                                                  fontWeight: FontWeight.bold),
+                                              ),
+                                            ],
+                                          ),
+                                          Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.start,
+                                            children: [
+                                              const SizedBox(width: 5),
+                                              SizedBox(
+                                                width: MediaQuery.of(context)
+                                                            .size
+                                                            .width /
+                                                        2 -
+                                                    40,
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      finalItemListWithMinMax[
+                                                                  index]
+                                                              .ginStuName
+                                                              ?.trim() ??
+                                                          '',
+                                                      style: const TextStyle(
+                                                          color: Colors.black54,
+                                                          fontSize: 14,
+                                                          fontWeight:
+                                                              FontWeight.bold),
+                                                    ),
+                                                    Text(
+                                                      'I/C - ${finalItemListWithMinMax[index].ginStuItemCode ?? ''}',
+                                                      style: const TextStyle(
+                                                          color: Colors.black54,
+                                                          fontSize: 14,
+                                                          fontWeight:
+                                                              FontWeight.bold),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.start,
+                                            children: [
+                                              const SizedBox(width: 5),
+                                              Text(
+                                                !(finalItemListWithMinMax[index]
+                                                            .min ==
+                                                        finalItemListWithMinMax[
+                                                                index]
+                                                            .max)
+                                                    ? 'LKR ${finalItemListWithMinMax[index].min?.toStringAsFixed(2) ?? 0.00} - ${finalItemListWithMinMax[index].max?.toStringAsFixed(2) ?? 0.00}'
+                                                    : 'LKR ${finalItemListWithMinMax[index].itMstDefualtPrice?.toStringAsFixed(2) ?? 0.00}',
+                                                style: const TextStyle(
+                                                    fontSize: 14,
+                                                  fontWeight: FontWeight.bold),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                              child: Text(
-                                (finalItemListWithMinMax[index].batchCount)
-                                    .toString(), // Display index + 1 as number
-                                style: const TextStyle(color: Colors.white),
+                            ),
+                            Positioned(
+                              top: 0,
+                              left: 0,
+                              child: Container(
+                                padding: const EdgeInsets.all(4),
+                                decoration: const BoxDecoration(
+                                  color: Colors.orange,
+                                  borderRadius: BorderRadius.only(
+                                    topLeft: Radius.circular(8),
+                                    bottomRight: Radius.circular(8),
+                                  ),
+                                ),
+                                child: Text(
+                                  (finalItemListWithMinMax[index].batchCount)
+                                      .toString(), // Display index + 1 as number
+                                  style: const TextStyle(color: Colors.white),
+                                ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
           ),
           // const Spacer(),
         ],
@@ -766,7 +767,7 @@ class _OrderPageState extends State<OrderPage> {
     for (var itm in items) {
       setState(() {
         if (!isDone) {
-          if (quantity > itm.handsOnQty!) {
+          if (exceedsAvailableQuantity(quantity, itm.handsOnQty!)) {
             quantity = quantity - itm.handsOnQty!;
 
             controllers[items.indexOf(itm)].text =
@@ -802,7 +803,8 @@ class _OrderPageState extends State<OrderPage> {
         }
       });
       double quantity = 0.00;
-      if (double.parse(controllers[index].text) > items[index].handsOnQty!) {
+      if (exceedsAvailableQuantity(
+          double.parse(controllers[index].text), items[index].handsOnQty!)) {
         validAmount = false;
         quantity = qty;
       } else {
@@ -812,7 +814,7 @@ class _OrderPageState extends State<OrderPage> {
       for (var itm in items) {
         setState(() {
           if (!isDone) {
-            if (quantity > itm.handsOnQty!) {
+            if (exceedsAvailableQuantity(quantity, itm.handsOnQty!)) {
               if (validAmount) {
                 if (items.indexOf(itm) != index) {
                   quantity = quantity - itm.handsOnQty!;
@@ -860,7 +862,8 @@ class _OrderPageState extends State<OrderPage> {
       final double entered = controllers[i].text.trim().isEmpty
           ? 0
           : (double.tryParse(controllers[i].text) ?? 0);
-      if (entered < 0 || entered > (items[i].handsOnQty ?? 0)) {
+      if (entered < 0 ||
+          exceedsAvailableQuantity(entered, items[i].handsOnQty ?? 0)) {
         Get.snackbar(
           'Error',
           'Not Enough Quantity',
@@ -875,10 +878,11 @@ class _OrderPageState extends State<OrderPage> {
       double? defUnitRate = items[i].itMstDefualtPrice;
       if (isUnit == 'UP') {
         if (defUnitRate! <= double.tryParse(controllers2[i].text)!) {
-          items[i].handsOnQty = items[i].handsOnQty! -
+          final double remaining = items[i].handsOnQty! -
               (controllers[i].text == ''
                   ? 0
                   : double.tryParse(controllers[i].text)!);
+          items[i].handsOnQty = remaining < 0 ? 0 : remaining;
           items[i].itMstDefualtPrice = controllers2[i].text == ''
               ? 0
               : double.tryParse(controllers2[i].text)!;
@@ -907,10 +911,11 @@ class _OrderPageState extends State<OrderPage> {
         }
       } else if (isUnit == 'DOWN') {
         if (defUnitRate! >= double.tryParse(controllers2[i].text)!) {
-          items[i].handsOnQty = items[i].handsOnQty! -
+          final double remaining = items[i].handsOnQty! -
               (controllers[i].text == ''
                   ? 0
                   : double.tryParse(controllers[i].text)!);
+          items[i].handsOnQty = remaining < 0 ? 0 : remaining;
           items[i].itMstDefualtPrice = controllers2[i].text == ''
               ? 0
               : double.tryParse(controllers2[i].text)!;
@@ -938,10 +943,11 @@ class _OrderPageState extends State<OrderPage> {
           );
         }
       } else {
-        items[i].handsOnQty = items[i].handsOnQty! -
+        final double remaining = items[i].handsOnQty! -
             (controllers[i].text == ''
                 ? 0
                 : double.tryParse(controllers[i].text)!);
+        items[i].handsOnQty = remaining < 0 ? 0 : remaining;
         items[i].itMstDefualtPrice = controllers2[i].text == ''
             ? 0
             : double.tryParse(controllers2[i].text)!;
@@ -970,7 +976,7 @@ class _OrderPageState extends State<OrderPage> {
 
     bool accepted = false;
     setState(() {
-      if (lineItem.handsOnQty! < qty) {
+      if (exceedsAvailableQuantity(qty, lineItem.handsOnQty!)) {
         Get.snackbar(
           'Error',
           'Not Enough Quantity',

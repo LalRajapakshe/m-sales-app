@@ -19,12 +19,14 @@ import 'package:path/path.dart';
 class MissingMasterDataInsertResult {
   final int customersInserted;
   final int priceRowsInserted;
+  final int priceRowsUpdated;
   final int customersReceived;
   final int priceRowsReceived;
 
   const MissingMasterDataInsertResult({
     required this.customersInserted,
     required this.priceRowsInserted,
+    required this.priceRowsUpdated,
     required this.customersReceived,
     required this.priceRowsReceived,
   });
@@ -539,26 +541,33 @@ class DatabaseHelper {
       final priceRows = await txn.query(
         priceTable,
         columns: [
+          colId,
           colPrTbPriceTableCode,
           colPrTbItemCode,
+          colPrice,
           colPriceType,
           colPrTbBatchCOde,
         ],
         where: '$colUserId = ?',
         whereArgs: [userId],
       );
-      final priceKeys = priceRows
-          .map((row) => _priceMasterKey(
-                row[colPrTbPriceTableCode],
-                row[colPrTbItemCode],
-                row[colPriceType],
-                row[colPrTbBatchCOde],
-              ))
-          .toSet();
+      final priceRowsByKey = <String, List<Map<String, Object?>>>{};
+      for (final row in priceRows) {
+        final key = _priceMasterKey(
+          row[colPrTbPriceTableCode],
+          row[colPrTbItemCode],
+          row[colPriceType],
+          row[colPrTbBatchCOde],
+        );
+        priceRowsByKey.putIfAbsent(key, () => []).add(row);
+      }
 
       final batch = txn.batch();
       int customersInserted = 0;
       int priceRowsInserted = 0;
+      int priceRowsUpdated = 0;
+      final insertedPriceKeys = <String>{};
+      final updatedPriceKeys = <String>{};
 
       for (final customer in customers) {
         final customerId = customer.chtAccAccNo;
@@ -585,18 +594,49 @@ class DatabaseHelper {
           price.priceType,
           price.prTbBatchCOde,
         );
-        if (priceKeys.add(key)) {
-          batch.insert(priceTable, price.toJson());
-          priceRowsInserted++;
+        final existingRows = priceRowsByKey[key];
+        if (existingRows == null) {
+          if (insertedPriceKeys.add(key)) {
+            batch.insert(priceTable, price.toJson());
+            priceRowsInserted++;
+          }
+        } else if (price.price != null && updatedPriceKeys.add(key)) {
+          var priceChanged = false;
+          for (final row in existingRows) {
+            final id = row[colId];
+            if (id == null) {
+              throw const FormatException(
+                  'Existing price row is missing its database id');
+            }
+            final Object? storedPrice = row[colPrice];
+            final double? currentPrice = storedPrice is num
+                ? storedPrice.toDouble()
+                : double.tryParse(storedPrice?.toString() ?? '');
+            if (currentPrice != price.price) {
+              batch.update(
+                priceTable,
+                {colPrice: price.price},
+                where: '$colId = ? AND $colUserId = ?',
+                whereArgs: [id, userId],
+              );
+              priceChanged = true;
+            }
+          }
+          if (priceChanged) {
+            priceRowsUpdated++;
+          }
         }
       }
 
-      if (customersInserted > 0 || priceRowsInserted > 0) {
+      if (customersInserted > 0 ||
+          priceRowsInserted > 0 ||
+          priceRowsUpdated > 0) {
         await batch.commit(noResult: true);
       }
       return MissingMasterDataInsertResult(
         customersInserted: customersInserted,
         priceRowsInserted: priceRowsInserted,
+        priceRowsUpdated: priceRowsUpdated,
         customersReceived: customers.length,
         priceRowsReceived: prices.length,
       );

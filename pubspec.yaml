@@ -1,7 +1,7 @@
 name: m_sales
 description: "A new Flutter project."
 
-version: 1.6.5+4
+version: 1.6.6+5
 
 environment:
   sdk: '>=3.3.2 <4.0.0'
@@ -28,6 +28,7 @@ dependencies:
   millimeters: ^0.3.0
   permission_handler: 11.3.1
   share_plus: ^10.1.4
+  package_info_plus: 8.3.1
  
 
 
